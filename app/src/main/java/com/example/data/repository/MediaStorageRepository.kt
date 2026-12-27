@@ -84,9 +84,11 @@ internal fun classifyStorageExceptionCode(errorCode: Int, stage: String): Pair<S
  */
 class MediaStorageRepository(private val context: Context) {
     private val auth = Firebase.auth
-    // Keep Android uploads on the exact bucket used by the trusted Cloud Functions backend.
+    // Use the bucket configured by the exact google-services.json packaged into this APK.
+    // CI injects that file from GOOGLE_SERVICES_JSON_BASE64; hard-coding a second bucket
+    // here can silently send uploads to a different or unprovisioned bucket.
     private val storage by lazy {
-        FirebaseStorage.getInstance("gs://gen-lang-client-0450423666.firebasestorage.app")
+        FirebaseStorage.getInstance()
     }
 
     companion object {
