@@ -6,9 +6,9 @@ import android.provider.OpenableColumns
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
 import com.google.firebase.storage.StorageMetadata
-import com.google.firebase.storage.storage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.io.IOException
@@ -84,6 +84,10 @@ internal fun classifyStorageExceptionCode(errorCode: Int, stage: String): Pair<S
  */
 class MediaStorageRepository(private val context: Context) {
     private val auth = Firebase.auth
+    // Keep Android uploads on the exact bucket used by the trusted Cloud Functions backend.
+    private val storage by lazy {
+        FirebaseStorage.getInstance("gs://gen-lang-client-0450423666.firebasestorage.app")
+    }
 
     companion object {
         private const val TAG = "MomentaMediaStorage"
@@ -214,7 +218,7 @@ class MediaStorageRepository(private val context: Context) {
         onProgress: (Float) -> Unit
     ): Result<UploadOutcome.Uploaded> {
         val storageRef = try {
-            val rootRef = Firebase.storage.reference
+            val rootRef = storage.reference
             if (rootRef.bucket.isBlank()) {
                 throw StorageUploadException(
                     reason = StorageUploadFailureReason.MISSING_BUCKET,
