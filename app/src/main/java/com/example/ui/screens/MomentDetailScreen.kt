@@ -158,11 +158,15 @@ fun MomentDetailScreen(
                             }
                         }
                         IconButton(onClick = {
+                            val smartUrl = com.example.core.common.buildMomentShareUrl(
+                                momentId = moment.id,
+                                baseUrl = com.example.BuildConfig.APP_LINKS_BASE_URL
+                            )
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
                                 putExtra(
                                     Intent.EXTRA_TEXT,
-                                    "${moment.title}\n${moment.purpose.ifBlank { moment.description.take(120) }}\nmomenta://moment/${moment.id}"
+                                    "${moment.title}\n${moment.purpose.ifBlank { moment.description.take(120) }}\n$smartUrl"
                                 )
                             }
                             context.startActivity(Intent.createChooser(shareIntent, "Share Moment"))

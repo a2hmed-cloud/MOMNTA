@@ -3,6 +3,7 @@
   "description": "Trusted server-side Cloud Functions for MOMENTA consent-based archiving and privacy-safe FCM notifications.",
   "scripts": {
     "build": "tsc",
+    "test": "node --test test/helpers.test.js",
     "serve": "npm run build && firebase emulators:start --only functions",
     "shell": "npm run build && firebase functions:shell",
     "deploy": "firebase deploy --only functions"

@@ -1,0 +1,130 @@
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+async function loadHelpers() {
+  const builtPath = path.join(__dirname, "..", "lib", "helpers.js");
+  if (fs.existsSync(builtPath)) {
+    return require(builtPath);
+  }
+  const srcUrl = require("node:url").pathToFileURL(
+    path.join(__dirname, "..", "src", "helpers.ts")
+  ).href;
+  return import(srcUrl);
+}
+
+describe("MOMENTA Cloud Functions helpers", async () => {
+  const helpers = await loadHelpers();
+
+  it("validates Firestore and Moment IDs strictly", () => {
+    assert.equal(helpers.isValidId("moment_123-abc"), true);
+    assert.equal(helpers.isValidId(""), false);
+    assert.equal(helpers.isValidId("../secret"), false);
+    assert.equal(helpers.isValidId("a/b"), false);
+    assert.equal(helpers.isValidId(null), false);
+    assert.equal(helpers.isValidId("x".repeat(129)), false);
+  });
+
+  it("computes deterministic canonical connection edge IDs", () => {
+    assert.equal(
+      helpers.canonicalEdgeId("userB", "userA"),
+      helpers.canonicalEdgeId("userA", "userB")
+    );
+    assert.equal(helpers.canonicalEdgeId("userB", "userA"), "userA_userB");
+  });
+
+  it("chunks large batch arrays safely under Firestore 500-op limit", () => {
+    const items = Array.from({ length: 850 }, (_, i) => i);
+    const chunks = helpers.chunkArray(items, 400);
+    assert.equal(chunks.length, 3);
+    assert.equal(chunks[0].length, 400);
+    assert.equal(chunks[1].length, 400);
+    assert.equal(chunks[2].length, 50);
+    assert.throws(() => helpers.chunkArray([1, 2], 0));
+  });
+
+  it("enforces Mixed Access visibility and bidirectional blocks (fail closed)", () => {
+    const base = {
+      callerUid: "viewer",
+      ownerId: "owner",
+      visibility: "PUBLIC",
+      isConnected: false,
+      isBlocked: false,
+      isParticipantOrInvited: false,
+    };
+
+    assert.equal(helpers.canViewMoment({ ...base, callerUid: "owner", visibility: "PRIVATE" }), true);
+    assert.equal(helpers.canViewMoment(base), true);
+    assert.equal(helpers.canViewMoment({ ...base, isBlocked: true }), false);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "CONNECTIONS", isConnected: false }), false);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "CONNECTIONS", isConnected: true }), true);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "INVITE_ONLY", isParticipantOrInvited: false }), false);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "INVITE_ONLY", isParticipantOrInvited: true }), true);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "PRIVATE" }), false);
+    assert.equal(helpers.canViewMoment({ ...base, visibility: "UNKNOWN" }), false);
+  });
+
+  it("validates Moment media and cover storage paths against traversal", () => {
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("moments/m1/media/u1_abc123.jpg", "m1", "owner1"),
+      true
+    );
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("users/owner1/covers/cover_1.webp", "m1", "owner1"),
+      true
+    );
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("moments/other/media/u1_abc.jpg", "m1", "owner1"),
+      false
+    );
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("users/other/covers/cover_1.jpg", "m1", "owner1"),
+      false
+    );
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("moments/m1/media/../secret.jpg", "m1", "owner1"),
+      false
+    );
+    assert.equal(
+      helpers.isAllowedMomentMediaPath("moments/m1/media/u1_exec.sh", "m1", "owner1"),
+      false
+    );
+  });
+
+  it("redacts notification title and body for non-public or unverified Moments", () => {
+    const privatePayload = helpers.buildSafeNotificationPayload({
+      kind: "NEW_CONTRIBUTION",
+      title: "Secret Moment Title",
+      body: "Sensitive contribution preview",
+      targetId: "m_priv",
+      isPublicTarget: false,
+    });
+    assert.equal(privatePayload.isPrivate, "true");
+    assert.equal(privatePayload.title, "MOMENTA");
+    assert.ok(!privatePayload.body.includes("Sensitive"));
+
+    const publicPayload = helpers.buildSafeNotificationPayload({
+      kind: "NEW_CONTRIBUTION",
+      title: "Open Sketchbook",
+      body: "A new note was added",
+      targetId: "m_pub",
+      isPublicTarget: true,
+    });
+    assert.equal(publicPayload.isPrivate, "false");
+    assert.equal(publicPayload.title, "Open Sketchbook");
+    assert.equal(publicPayload.body, "A new note was added");
+  });
+
+  it("includes ONLY explicitly APPROVED contributions in archiveSnapshot partition", () => {
+    const result = helpers.partitionArchiveContributions([
+      { id: "c1", archiveConsent: "APPROVED" },
+      { id: "c2", archiveConsent: "PENDING" },
+      { id: "c3", archiveConsent: "DECLINED" },
+      { id: "c4", archiveConsent: undefined },
+      { id: "c5", archiveConsent: "APPROVED" },
+    ]);
+    assert.deepEqual(result.approvedIds, ["c1", "c5"]);
+    assert.equal(result.excludedCount, 3);
+  });
+});

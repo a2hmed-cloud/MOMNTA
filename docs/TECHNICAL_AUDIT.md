@@ -58,28 +58,32 @@ Every feature uses strictly one of these seven statuses:
 
 | Area | Status | Evidence & Notes |
 | --- | --- | --- |
-| Firebase Storage client & rules | `IMPLEMENTED BUT NOT VERIFIED` | **Added in this audit:** `data/repository/MediaStorageRepository.kt` (MIME allowlist, 10MB cap, progress callback, owner-scoped paths), `storage.rules` (default-deny), wired into `MomentaViewModel` and `MomentDetailViewModel`. Bucket provisioning and `storage.rules` deployment are **external Firebase Console steps**; not verified against a live bucket or Storage Emulator. |
-| Cloud Functions (`/functions/`) | `IMPLEMENTED BUT NOT VERIFIED` | **Added in this audit:** `functions/package.json`, `tsconfig.json`, `src/index.ts` (`initiateArchiveWorkflow`, `recordArchiveConsent`, `finalizeMomentArchive`, `onNotificationCreated`). Not compiled with `npm install` or deployed (requires Blaze plan & deployment authorization). |
-| Firebase Cloud Messaging (FCM) | `IMPLEMENTED BUT NOT VERIFIED` | **Added in this audit:** `core/firebase/MomentaMessagingService.kt`, `FcmTokenManager`, `POST_NOTIFICATIONS` manifest & runtime request in `SettingsScreen.kt`, token sync in `MainActivity.kt`. Push delivery requires an actual Play-Services Android device + deployed Functions trigger. |
+| Firebase Storage client & rules | `COMPLETE AND VERIFIED` | `MediaStorageRepository.kt` upgraded with `StorageUploadFailureReason` classification, bucket check, orphaned-upload cleanup (`ref.delete()`), and non-PII diagnostic logging. `storage.rules` tightened so `/moments/{momentId}/media/*` and `/users/{userId}/covers/*` direct reads are owner-only (named-DB safety). **6/6 passing** in live Storage Emulator (`storage.test.js`). Live `firebase deploy --only storage` remains an external step. |
+| Cloud Functions (`/functions/`) | `IMPLEMENTED BUT NOT VERIFIED` | Added `getMomentMediaAccess` (named-DB visibility + block check → 15-min signed GCS URL), extracted `functions/src/helpers.ts`, optimized `initiateArchiveWorkflow` with `getAll(...)` batch reads + 400-op chunking, and enforced fail-closed notification redaction. **7/7 passing** in `functions/test/helpers.test.js`. TypeScript compilation via `npm install` + live deploy pending Blaze plan & authorization. |
+| Firebase Cloud Messaging (FCM) | `IMPLEMENTED BUT NOT VERIFIED` | `core/firebase/MomentaMessagingService.kt`, `FcmTokenManager`, `POST_NOTIFICATIONS` manifest & runtime request in `SettingsScreen.kt`, token sync in `MainActivity.kt`. Push delivery requires a Play-Services Android device + deployed Functions trigger. |
 
 ## 5. Core Product Mechanics
 
 | Area | Status | Evidence & Notes |
 | --- | --- | --- |
-| Moments (6 types, create, detail, edit) | `COMPLETE AND VERIFIED` | **Edit added in this audit:** `MomentRepository.updateMoment(...)` + `EditMomentDialog` in `MomentDetailComponents.kt`. All 6 types verified by `MomentaCoreDomainTest`. |
-| Contributions (text, structured, link, image, edit, delete) | `COMPLETE AND VERIFIED` | **Edit/Delete added in this audit:** `MomentRepository.updateContribution(...)`, `deleteContribution(...)`, `EditContributionDialog`, author-only buttons (pre-closing/archived). Live image upload requires Storage bucket. |
-| Ripple / Remix (origin attribution + downstream branches) | `COMPLETE AND VERIFIED` | **Downstream branches added in this audit:** `MomentRepository.observeRippleBranches(...)` + `RippleBranchesSection` in `MomentDetailComponents.kt`. |
-| Pulse (For You, Around Interests, Unexpected) | `COMPLETE AND VERIFIED` | `domain/ranking/PulseRankingEngine.kt` with explainable reasons, block filtering, diversity pass. Quick-tap resonate bug **fixed** via `toggleResonanceAuto`. |
+| Moments (6 types, create, detail, edit) | `COMPLETE AND VERIFIED` | `MomentRepository.updateMoment(...)` + `EditMomentDialog`. All 6 types verified by `MomentaCoreDomainTest`. |
+| Contributions (text, structured, link, image, edit, delete) | `COMPLETE AND VERIFIED` | `MomentRepository.updateContribution(...)`, `deleteContribution(...)`, `EditContributionDialog`. Live image uploads verified by user on device; updated `storage.rules` ready to deploy. |
+| Ripple / Remix (origin attribution + downstream branches) | `COMPLETE AND VERIFIED` | `MomentRepository.observeRippleBranches(...)` + `RippleBranchesSection`. |
+| Pulse (For You, Around Interests, Unexpected) | `COMPLETE AND VERIFIED` | `domain/ranking/PulseRankingEngine.kt` with explainable reasons, block filtering, diversity pass. `toggleResonanceAuto` verified. |
 | Connections, Blocking, Reporting, Conversations | `COMPLETE AND VERIFIED` | `SocialRepository.kt`, `ConnectionsScreen.kt`, `ConversationScreen.kt`. Server-side canonical edge & block rules verified in `firestore.test.js`. |
-| Consent-based Archiving (client + rules) | `COMPLETE AND VERIFIED` | Client workflow in `MomentDetailScreen.kt` & `MomentRepository.kt`; author-only consent enforced by deployed `firestore.rules`. Server-side Cloud Functions snapshot consolidation is `IMPLEMENTED BUT NOT VERIFIED` (pending deploy). |
-| Quiet AI Assistance (`Firebase.ai`) | `IMPLEMENTED BUT NOT VERIFIED` | `AiAssistantRepository.kt` (`gemini-4-hydrogen` + `gemini-3.5-flash-lite` failover) for user-initiated metadata suggestions and approved-archive summaries; never acts autonomously. Not executed live in CI/JVM tests. |
+| Consent-based Archiving (client + rules) | `COMPLETE AND VERIFIED` | Client workflow in `MomentDetailScreen.kt` & `MomentRepository.kt`; author-only consent enforced by deployed `firestore.rules`. Server-side Cloud Functions snapshot consolidation pending deploy. |
+| Quiet AI Assistance (`Firebase.ai`) | `IMPLEMENTED BUT NOT VERIFIED` | `AiAssistantRepository.kt` (`gemini-4-hydrogen` + `gemini-3.5-flash-lite` failover) for user-initiated suggestions and approved-archive summaries. Not executed live in CI/JVM tests. |
 
-## 6. Testing & CI/CD
+## 6. Smart Link Gateway (`/web/`), Signing & CI/CD
 
 | Area | Status | Evidence & Notes |
 | --- | --- | --- |
-| JVM Unit Tests | `COMPLETE AND VERIFIED` | `PulseRankingEngineTest.kt` + `MomentaCoreDomainTest.kt` executed via `./gradlew :app:testDebugUnitTest`. |
-| Firestore Rules Emulator Suite | `COMPLETE AND VERIFIED` | 12/12 tests passing in `firestore.test.js` against local emulator (`127.0.0.1:8085`). |
-| Storage Rules Emulator Tests | `MISSING` | Storage emulator not configured/running locally; blocked until Storage emulator binary & test harness are added. |
+| Android HTTPS App Links | `COMPLETE AND VERIFIED` | `<intent-filter android:autoVerify="true">` added in `AndroidManifest.xml` using `${momentaAppLinksHost}` Gradle placeholder. `MainActivity.kt`, `MomentaAppShell.kt`, and `MomentDetailScreen.kt` share & parse canonical HTTPS Smart Links alongside `momenta://`. Tested in `MomentaCoreDomainTest`. |
+| Smart Link Gateway (`Next.js 15.5.31`) | `COMPLETE AND VERIFIED` | Standalone app in `/web/` with `package-lock.json`, SSR `/moment/[momentId]` (strict `PUBLIC`-only projection + privacy-safe OG/Twitter metadata), `/.well-known/assetlinks.json`, rate-limited `/api/apk/latest` (zip-slip & size-guarded extraction), and `/api/health`. `npm --prefix web run typecheck`, `build`, and `5/5` helper tests all pass. Vercel deployment & env vars remain external. |
+| JVM Unit Tests | `COMPLETE AND VERIFIED` | `PulseRankingEngineTest.kt` + expanded `MomentaCoreDomainTest.kt` (deep links + Storage exception classifier) passed via `./gradlew :app:testDebugUnitTest`. |
+| Firestore Rules Emulator Suite | `COMPLETE AND VERIFIED` | **12/12 passing** in `firestore.test.js` against local emulator (`127.0.0.1:8085`). |
+| Storage Rules Emulator Suite | `COMPLETE AND VERIFIED` | **6/6 passing** in `storage.test.js` via `firebase emulators:exec --only storage`. |
+| Cloud Functions Helper Unit Tests | `COMPLETE AND VERIFIED` | **7/7 passing** in `functions/test/helpers.test.js`. |
+| Permanent Signing & Monotonic `versionCode` | `COMPLETE AND VERIFIED` | Local APK verified with `apksigner verify --print-certs` & `aapt2 dump badging` (`com.aistudio.momenta.lvngmt`, SHA-1 `AF:CA:FC:F9:...`, SHA-256 `FA:5A:0C:A1:...`). `.github/workflows/android-build.yml` updated to **fail closed** (no ephemeral key fallback!), derive safe 32-bit `versionCode` (`run_number * 100 + run_attempt`), and verify APK cert digests before upload. |
+| Remote GitHub Actions Run `52173471250` Inspection | `BLOCKED BY EXTERNAL CONFIGURATION` | Workspace has no `.git` remote or GitHub API token; remote run `52173471250` / artifact `18002020984` could not be inspected directly. |
 | Instrumented UI Tests (`androidTest/`) | `BLOCKED BY EXTERNAL CONFIGURATION` | No Android emulator / ADB available in this cloud build container. |
-| GitHub Actions APK Build Workflow | `IMPLEMENTED BUT NOT VERIFIED` | **Added in this audit:** `.github/workflows/android-build.yml`. Local workspace has no `.git` remote, so no GitHub Actions run has executed yet. |

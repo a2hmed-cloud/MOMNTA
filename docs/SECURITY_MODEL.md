@@ -14,12 +14,28 @@
 11. **Zero secrets in source:** API keys and Firebase configs are excluded from logs and CI output; GitHub Actions decodes `GOOGLE_SERVICES_JSON_BASE64` securely at build time.
 
 ## Automated Verification
-All Firestore invariants are tested in `firestore.test.js` against the local Firebase Firestore Emulator (12/12 passing):
+All security invariants are verified locally:
 ```bash
+# Firestore Rules Emulator (12/12 passing)
 FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
+
+# Storage Rules Emulator (6/6 passing)
+firebase emulators:exec --only storage --project gen-lang-client-0450423666 "node --test storage.test.js"
+
+# Cloud Functions helper invariants (7/7 passing)
+node --test functions/test/helpers.test.js
+
+# Smart Link Gateway URL, zip-slip, and rate-limit invariants (5/5 passing)
+npm --prefix web test
 ```
 
-## Known Security Follow-Ups
-- Deploy `storage.rules` and implement signed-URL gating for private Moment media because MOMENTA uses a named Firestore database.
-- Add automated Storage Rules emulator tests.
-- Deploy Cloud Functions (`functions/src/index.ts`) and test callable functions with `firebase-functions-test`.
+## Named-Database Storage & Smart Link Privacy
+- `storage.rules` restricts direct reads of `/moments/{momentId}/media/*` and `/users/{userId}/covers/*` strictly to the owner because Storage Rules `firestore.get()` cannot inspect MOMENTA's named Firestore database.
+- Trusted non-owner media access is brokered by the Cloud Function `getMomentMediaAccess` (verifies `canViewMoment` + bidirectional blocks + path traversal guard → 15-minute signed read URL).
+- `web/src/lib/firebase-admin.ts` enforces strict `PUBLIC`-only projection; non-public Moments return `{ status: "restricted" }` with zero restricted fields in HTML, RSC payloads, Open Graph tags, or Twitter cards.
+- `web/src/lib/github-apk.ts` keeps `GITHUB_ACTIONS_TOKEN` strictly server-side, validates artifact expiration, blocks zip-slip paths, restricts extracted entries to `.apk`, and caps archive size at 150 MB.
+
+## Remaining External Security Steps
+- Deploy tightened `storage.rules` (`firebase deploy --only storage`).
+- Compile & deploy Cloud Functions (`functions/src/index.ts`) including `getMomentMediaAccess`.
+- Configure `DEBUG_KEYSTORE_BASE64`, `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64`, and read-only `GITHUB_ACTIONS_TOKEN` in GitHub/Vercel secrets.

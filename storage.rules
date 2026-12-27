@@ -2,10 +2,22 @@ rules_version = '2';
 
 // MOMENTA Firebase Storage Security Rules
 // Default-deny posture with strict MIME type, size limit (10 MB), and owner-scoped paths.
-// NOTE: Cross-service Firestore lookups (firestore.get) for private Moment media require
-// the default Firestore database or Cloud Functions signed-URL gating; because MOMENTA uses
-// a named Firestore database, private Moment assets should be proxied via Cloud Functions
-// or restricted to owner-scoped paths once Storage is provisioned in Firebase Console.
+//
+// IMPORTANT ARCHITECTURE NOTE (Named Firestore Database):
+// Firebase Storage Rules cross-service firestore.get() only queries the "(default)"
+// Firestore database. Because MOMENTA uses a named database
+// (ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358), Storage Rules cannot
+// directly evaluate Moment visibility (PUBLIC / CONNECTIONS / INVITE_ONLY / PRIVATE).
+//
+// Therefore:
+// 1. Direct reads of /moments/{momentId}/media/{fileName} are restricted strictly to the
+//    uploading owner prefix. Authorized viewers of Moments must obtain short-lived signed
+//    read URLs from the trusted Cloud Function `getMomentMediaAccess`.
+// 2. Direct reads of /users/{userId}/covers/{fileName} are restricted strictly to the owner.
+// 3. /users/{userId}/avatar/{fileName} remains readable by signed-in users because hybrid
+//    public identity cards intentionally expose only chosen display avatars (no PII).
+//
+// Deployment status: Run `firebase deploy --only storage` after confirming the target project.
 service firebase.storage {
   match /b/{bucket}/o {
 
@@ -32,20 +44,26 @@ service firebase.storage {
              fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$');
     }
 
-    // Moment media contributions: scoped by momentId and owner UID prefix
-    match /moments/{momentId}/media/{fileName} {
-      allow read: if isSignedIn();
-      allow create, update: if isSignedIn() &&
-                               isValidFileName(fileName) &&
-                               fileName.matches('^' + request.auth.uid + '_.*') &&
-                               isAllowedImage();
-      allow delete: if isSignedIn() &&
-                       fileName.matches('^' + request.auth.uid + '_.*');
+    function isOwnerPrefixed(fileName) {
+      return isSignedIn() &&
+             fileName.matches('^' + request.auth.uid + '_[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$');
     }
 
-    // Moment covers uploaded by the creator: owner UID directory enforces isolation
+    // Moment media contributions: scoped by momentId and owner UID prefix.
+    // Non-owner reads MUST be brokered via `getMomentMediaAccess` Cloud Function.
+    match /moments/{momentId}/media/{fileName} {
+      allow read: if isOwnerPrefixed(fileName);
+      allow create, update: if isSignedIn() &&
+                               isValidFileName(fileName) &&
+                               isOwnerPrefixed(fileName) &&
+                               isAllowedImage();
+      allow delete: if isOwnerPrefixed(fileName);
+    }
+
+    // Moment covers uploaded by the creator: owner UID directory enforces isolation.
+    // Non-owner reads MUST be brokered via `getMomentMediaAccess` Cloud Function.
     match /users/{userId}/covers/{fileName} {
-      allow read: if isSignedIn();
+      allow read: if isSignedIn() && request.auth.uid == userId;
       allow create, update: if isSignedIn() &&
                                request.auth.uid == userId &&
                                isValidFileName(fileName) &&
@@ -53,7 +71,7 @@ service firebase.storage {
       allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
-    // Profile avatars: strictly owner-writable
+    // Profile avatars: public hybrid identity image, strictly owner-writable
     match /users/{userId}/avatar/{fileName} {
       allow read: if isSignedIn();
       allow create, update: if isSignedIn() &&

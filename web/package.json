@@ -1,0 +1,29 @@
+{
+  "name": "momenta-smart-link-gateway",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MOMENTA Smart Link Gateway — Vercel-hosted Next.js App Router service for public Moment previews, Android App Links verification, and authenticated latest Debug APK downloads.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/gateway-helpers.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "jszip": "^3.10.1",
+    "next": "^15.5.9",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "typescript": "^5.7.3"
+  }
+}

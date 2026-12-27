@@ -387,7 +387,10 @@ fun MomentaAppShell(
                         composable(
                             route = NavRoutes.MOMENT_DETAIL,
                             arguments = listOf(navArgument("momentId") { type = NavType.StringType }),
-                            deepLinks = listOf(navDeepLink { uriPattern = "momenta://moment/{momentId}" })
+                            deepLinks = listOf(
+                                navDeepLink { uriPattern = "momenta://moment/{momentId}" },
+                                navDeepLink { uriPattern = "${com.example.BuildConfig.APP_LINKS_BASE_URL}/moment/{momentId}" }
+                            )
                         ) { entry ->
                             val momentId = entry.arguments?.getString("momentId").orEmpty()
                             val detailVm: MomentDetailViewModel = viewModel(

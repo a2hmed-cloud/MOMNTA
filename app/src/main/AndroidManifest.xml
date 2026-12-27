@@ -33,6 +33,15 @@
                     android:scheme="momenta"
                     android:host="moment" />
             </intent-filter>
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="https"
+                    android:host="${momentaAppLinksHost}"
+                    android:pathPrefix="/moment/" />
+            </intent-filter>
         </activity>
 
         <service

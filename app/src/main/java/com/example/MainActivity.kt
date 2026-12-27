@@ -126,8 +126,14 @@ class MainActivity : ComponentActivity() {
 
     private fun extractDeepLink(intent: Intent?) {
         val data = intent?.data ?: return
-        if (data.scheme == "momenta" && data.host == "moment") {
-            pendingMomentId = data.lastPathSegment?.takeIf { it.isNotBlank() }
+        val extracted = com.example.core.common.extractMomentIdFromDeepLinkUri(
+            scheme = data.scheme,
+            host = data.host,
+            pathSegments = data.pathSegments,
+            expectedHost = BuildConfig.APP_LINKS_HOST
+        )
+        if (extracted != null) {
+            pendingMomentId = extracted
         }
     }
 }

@@ -46,12 +46,16 @@ Statuses distinguish **Done & Verified**, **Implemented (External Deploy/Test Pe
 - [x] Accessibility (`48.dp` targets, content descriptions, `testTag` hooks)
 - [ ] Performance profiling & Compose baseline profiles
 
-## Phase 6 — Production Readiness
+## Phase 6 — Production Readiness & Smart Link Gateway
 - [x] Expanded Firestore Rules emulator suite (`12/12` passing)
-- [x] JVM unit tests (`PulseRankingEngineTest`, `MomentaCoreDomainTest`)
-- [x] GitHub Actions debug APK & optional release workflow (`.github/workflows/android-build.yml`)
-- [x] Audit, Build, Firebase, and GitHub Actions documentation
-- [ ] Push to `https://github.com/a2hmed-cloud/MOMNTA` & configure `GOOGLE_SERVICES_JSON_BASE64` secret
-- [ ] Storage Rules emulator tests & Cloud Functions unit tests
-- [ ] Live Storage bucket & Cloud Functions deployment
-- [ ] Physical device verification (FCM, Google Sign-In, Storage upload, Arabic RTL)
+- [x] Storage Rules emulator suite (`6/6` passing via `firebase emulators:exec --only storage`)
+- [x] Cloud Functions helper unit tests (`7/7` passing via `node --test functions/test/helpers.test.js`)
+- [x] JVM unit tests (`PulseRankingEngineTest`, expanded `MomentaCoreDomainTest`)
+- [x] Fail-closed permanent signing + safe monotonic `versionCode` in `.github/workflows/android-build.yml`
+- [x] Smart Link Gateway (`/web/`, Next.js 15.5.31) with `assetlinks.json`, SSR privacy-safe previews, `/api/apk/latest`, lockfile, and `5/5` helper tests
+- [x] Root `README.md`, `docs/SIGNING_AND_UPDATES.md`, `web/README.md`, and updated audit/security/Firebase docs
+- [ ] Push branch/changes to `https://github.com/a2hmed-cloud/MOMNTA` & confirm `DEBUG_KEYSTORE_BASE64` secret
+- [ ] Deploy tightened `storage.rules` (`firebase deploy --only storage`) and Cloud Functions (`firebase deploy --only functions`)
+- [ ] Import `web/` into Vercel, configure env vars, attach optional custom domain, and verify App Links on device
+- [ ] Inspect remote GitHub Actions run `52173471250` / artifact `18002020984` certificate baseline on GitHub
+- [ ] Physical device verification (in-place update, App Links `verified`, FCM, Google Sign-In, Storage upload, Arabic RTL)

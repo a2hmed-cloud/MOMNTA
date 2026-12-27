@@ -68,3 +68,41 @@ fun isNetworkConnected(context: Context): Boolean {
 
 fun sanitizeFirestoreId(raw: String): String =
     raw.replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(128)
+
+private val SAFE_MOMENT_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+
+/**
+ * Parses both MOMENTA custom-scheme deep links (momenta://moment/{id}) and
+ * verified HTTPS Smart Links (https://{expectedHost}/moment/{id}).
+ * Rejects unrelated hosts, paths, blank IDs, or unsafe characters.
+ */
+fun extractMomentIdFromDeepLinkUri(
+    scheme: String?,
+    host: String?,
+    pathSegments: List<String>?,
+    expectedHost: String
+): String? {
+    if (scheme.isNullOrBlank() || host.isNullOrBlank()) return null
+    val segments = pathSegments.orEmpty()
+    val candidate = when {
+        scheme.equals("momenta", ignoreCase = true) && host.equals("moment", ignoreCase = true) ->
+            segments.firstOrNull()
+        scheme.equals("https", ignoreCase = true) &&
+            host.equals(expectedHost, ignoreCase = true) &&
+            segments.size >= 2 &&
+            segments[0] == "moment" ->
+            segments[1]
+        else -> null
+    }?.trim()
+
+    return candidate?.takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }
+}
+
+/**
+ * Builds the canonical HTTPS Smart Link URL for sharing a Moment externally.
+ */
+fun buildMomentShareUrl(momentId: String, baseUrl: String): String {
+    val cleanBase = baseUrl.trimEnd('/')
+    val safeId = momentId.trim().takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }.orEmpty()
+    return "$cleanBase/moment/$safeId"
+}

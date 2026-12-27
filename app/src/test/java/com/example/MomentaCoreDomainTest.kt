@@ -1,6 +1,10 @@
 package com.example
 
+import com.example.core.common.buildMomentShareUrl
+import com.example.core.common.extractMomentIdFromDeepLinkUri
 import com.example.core.common.sanitizeFirestoreId
+import com.example.data.repository.StorageUploadFailureReason
+import com.example.data.repository.classifyStorageExceptionCode
 import com.example.domain.model.ArchiveConsentState
 import com.example.domain.model.Contribution
 import com.example.domain.model.Moment
@@ -8,8 +12,10 @@ import com.example.domain.model.MomentLifecycle
 import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
+import com.google.firebase.storage.StorageException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -66,5 +72,59 @@ class MomentaCoreDomainTest {
     fun canonicalFirestoreIdSanitizesUnsafeCharacters() {
         assertEquals("alice_bob", sanitizeFirestoreId("alice_bob"))
         assertFalse(sanitizeFirestoreId("alice/bob..1").contains("/"))
+    }
+
+    @Test
+    fun deepLinkParserSupportsCustomSchemeAndVerifiedHttpsHost() {
+        val expectedHost = "momenta-gateway.vercel.app"
+        assertEquals(
+            "m_123",
+            extractMomentIdFromDeepLinkUri("momenta", "moment", listOf("m_123"), expectedHost)
+        )
+        assertEquals(
+            "m_abc-9",
+            extractMomentIdFromDeepLinkUri("https", expectedHost, listOf("moment", "m_abc-9"), expectedHost)
+        )
+        assertNull(
+            extractMomentIdFromDeepLinkUri("https", "evil.example.com", listOf("moment", "m_1"), expectedHost)
+        )
+        assertNull(
+            extractMomentIdFromDeepLinkUri("https", expectedHost, listOf("other", "m_1"), expectedHost)
+        )
+        assertNull(
+            extractMomentIdFromDeepLinkUri("https", expectedHost, listOf("moment", "../secret"), expectedHost)
+        )
+        assertEquals(
+            "https://momenta-gateway.vercel.app/moment/m_abc-9",
+            buildMomentShareUrl("m_abc-9", "https://momenta-gateway.vercel.app/")
+        )
+    }
+
+    @Test
+    fun storageExceptionClassifierMapsExplicitFailureCategories() {
+        assertEquals(
+            StorageUploadFailureReason.MISSING_BUCKET,
+            classifyStorageExceptionCode(StorageException.ERROR_BUCKET_NOT_FOUND, "put_file").first
+        )
+        assertEquals(
+            StorageUploadFailureReason.MISSING_OBJECT,
+            classifyStorageExceptionCode(StorageException.ERROR_OBJECT_NOT_FOUND, "download_url").first
+        )
+        assertEquals(
+            StorageUploadFailureReason.PERMISSION_DENIED,
+            classifyStorageExceptionCode(StorageException.ERROR_NOT_AUTHORIZED, "put_file").first
+        )
+        assertEquals(
+            StorageUploadFailureReason.UNAUTHENTICATED,
+            classifyStorageExceptionCode(StorageException.ERROR_NOT_AUTHENTICATED, "put_file").first
+        )
+        assertEquals(
+            StorageUploadFailureReason.NETWORK_ERROR,
+            classifyStorageExceptionCode(StorageException.ERROR_RETRY_LIMIT_EXCEEDED, "put_file").first
+        )
+        assertEquals(
+            StorageUploadFailureReason.DOWNLOAD_URL_FAILED,
+            classifyStorageExceptionCode(StorageException.ERROR_UNKNOWN, "download_url").first
+        )
     }
 }

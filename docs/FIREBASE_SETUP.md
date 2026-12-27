@@ -10,32 +10,34 @@
 
 ## Manual External Steps Required in Firebase Console
 
-### 1. Firebase Storage (Required for Photo Covers & Image Contributions)
-1. Open Firebase Console -> **Storage** -> **Get started**.
-2. Choose a region matching your Firestore database.
-3. Deploy rules from the repo root:
-   ```bash
-   firebase deploy --only storage
-   ```
-4. **Private Media Note:** MOMENTA uses a named Firestore database (`ai-studio-android-momenta-...`). Standard `storage.rules` cross-service `firestore.get()` targets `(default)`. For strict per-Moment private media access control in production, route downloads through a Cloud Function issuing short-lived signed URLs after verifying `canViewMomentData`.
+### 1. Firebase Storage (Provisioned Bucket — Deploy Tightened Rules)
+- Verified bucket in `app/google-services.json`: `gen-lang-client-0450423666.firebasestorage.app`
+- Local rules suite verified (`6/6` passing via `firebase emulators:exec --only storage "node --test storage.test.js"`).
+- Deploy the tightened `storage.rules` from the repo root:
+  ```bash
+  firebase deploy --only storage
+  ```
+- **Private Media Note:** Because MOMENTA uses a named Firestore database (`ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358`), direct reads of `/moments/{momentId}/media/*` and `/users/{userId}/covers/*` are restricted strictly to the owner. Non-owner reads use the trusted Cloud Function `getMomentMediaAccess` (15-minute signed read URL).
 
-### 2. Cloud Functions (Required for Server-Side Archive Snapshot & Push Dispatch)
+### 2. Cloud Functions (Required for Signed Media URLs, Archive Snapshot & Push Dispatch)
 1. Ensure the project is on the **Blaze** (pay-as-you-go) plan.
-2. Install dependencies & build locally:
+2. Install dependencies, test helpers, and build locally:
    ```bash
    cd functions
    npm install
    npm run build
+   npm test
    ```
 3. Deploy:
    ```bash
    firebase deploy --only functions
    ```
-4. Deployed functions:
-   - `initiateArchiveWorkflow`
-   - `recordArchiveConsent`
-   - `finalizeMomentArchive`
-   - `onNotificationCreated`
+4. Functions in `functions/src/index.ts`:
+   - `getMomentMediaAccess` (signed-URL broker enforcing Mixed Access & bidirectional blocks on named DB)
+   - `initiateArchiveWorkflow` (batch-read idempotent closing workflow, chunked under 500 ops)
+   - `recordArchiveConsent` (strictly author-scoped consent update)
+   - `finalizeMomentArchive` (read-only snapshot containing `APPROVED` contributions only)
+   - `onNotificationCreated` (privacy-safe fail-closed FCM dispatch)
 
 ### 3. Firebase Cloud Messaging (FCM)
 1. Ensure Cloud Messaging API (V1) is enabled in Google Cloud Console for `gen-lang-client-0450423666`.

@@ -16,8 +16,26 @@ android {
     applicationId = "com.aistudio.momenta.lvngmt"
     minSdk = 24
     targetSdk = 37
-    versionCode = 1
-    versionName = "1.0"
+    val momentaVersionCode = providers.gradleProperty("MOMENTA_VERSION_CODE")
+      .orElse("1")
+      .get()
+      .toIntOrNull()
+      ?: throw GradleException("MOMENTA_VERSION_CODE must be a valid 32-bit integer.")
+    require(momentaVersionCode in 1..Int.MAX_VALUE) {
+      "MOMENTA_VERSION_CODE must be between 1 and ${Int.MAX_VALUE} (got $momentaVersionCode)."
+    }
+    val momentaVersionName = providers.gradleProperty("MOMENTA_VERSION_NAME")
+      .orElse("1.0")
+      .get()
+    val momentaAppLinksHost = providers.gradleProperty("MOMENTA_APP_LINKS_HOST")
+      .orElse("momenta-gateway.vercel.app")
+      .get()
+
+    versionCode = momentaVersionCode
+    versionName = momentaVersionName
+    manifestPlaceholders["momentaAppLinksHost"] = momentaAppLinksHost
+    buildConfigField("String", "APP_LINKS_HOST", "\"$momentaAppLinksHost\"")
+    buildConfigField("String", "APP_LINKS_BASE_URL", "\"https://$momentaAppLinksHost\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

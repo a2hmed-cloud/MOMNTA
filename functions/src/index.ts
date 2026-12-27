@@ -1,14 +1,24 @@
 import { initializeApp } from "firebase-admin/app";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getMessaging } from "firebase-admin/messaging";
+import { getStorage } from "firebase-admin/storage";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { HttpsError, onCall } from "firebase-functions/v2/https";
+import {
+  buildSafeNotificationPayload,
+  canViewMoment,
+  canonicalEdgeId,
+  chunkArray,
+  isAllowedMomentMediaPath,
+  isValidId,
+  partitionArchiveContributions,
+} from "./helpers";
 
 /**
  * MOMENTA Trusted Backend — Cloud Functions (v2)
  *
  * Uses MOMENTA's named Firestore database so trusted operations enforce the same
- * data separation and consent invariants as Security Rules.
+ * data separation, Mixed Access visibility, and individual consent invariants as Security Rules.
  *
  * Deployment note: NOT deployed automatically. Run `firebase deploy --only functions`
  * after upgrading to Blaze plan and confirming the target Firebase project.
@@ -19,6 +29,13 @@ const DATABASE_ID =
   process.env.MOMENTA_DATABASE_ID ||
   "ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358";
 
+const STORAGE_BUCKET =
+  process.env.MOMENTA_STORAGE_BUCKET ||
+  "gen-lang-client-0450423666.firebasestorage.app";
+
+const SIGNED_URL_TTL_MS = 15 * 60 * 1000; // 15 minutes
+const FIRESTORE_BATCH_SAFE_LIMIT = 400; // stays well under Firestore's 500-op hard limit
+
 const db = getFirestore(DATABASE_ID);
 
 function requireAuth(uid?: string): string {
@@ -28,16 +45,113 @@ function requireAuth(uid?: string): string {
   return uid;
 }
 
+async function isBidirectionallyBlocked(uidA: string, uidB: string): Promise<boolean> {
+  if (!uidA || !uidB || uidA === uidB) return false;
+  const edgeA = db.collection("blocks").doc(`${uidA}_${uidB}`);
+  const edgeB = db.collection("blocks").doc(`${uidB}_${uidA}`);
+  const [snapA, snapB] = await db.getAll(edgeA, edgeB);
+  return snapA.exists || snapB.exists;
+}
+
+async function isAcceptedConnection(uidA: string, uidB: string): Promise<boolean> {
+  if (!uidA || !uidB || uidA === uidB) return false;
+  const snap = await db.collection("connections").doc(canonicalEdgeId(uidA, uidB)).get();
+  return snap.exists && snap.data()?.status === "ACCEPTED";
+}
+
+/**
+ * Trusted signed-URL broker for Moment media and covers.
+ *
+ * Because Storage Rules cannot query MOMENTA's named Firestore database via firestore.get(),
+ * direct non-owner reads of /moments/{momentId}/media/* and /users/{userId}/covers/* are
+ * blocked in storage.rules. Authorized viewers request a short-lived signed read URL here.
+ */
+export const getMomentMediaAccess = onCall(async (request) => {
+  const callerUid = requireAuth(request.auth?.uid);
+  const momentIdRaw = request.data?.momentId;
+  const objectPathRaw = request.data?.storagePath;
+
+  if (!isValidId(momentIdRaw)) {
+    throw new HttpsError("invalid-argument", "Invalid momentId.");
+  }
+  const momentId = momentIdRaw.trim();
+  const objectPath = typeof objectPathRaw === "string" ? objectPathRaw.trim() : "";
+
+  const momentSnap = await db.collection("moments").doc(momentId).get();
+  if (!momentSnap.exists) {
+    throw new HttpsError("not-found", "Moment not found.");
+  }
+
+  const moment = momentSnap.data()!;
+  const ownerId = String(moment.ownerId ?? "");
+  const visibility = String(moment.visibility ?? "PRIVATE");
+
+  if (!isAllowedMomentMediaPath(objectPath, momentId, ownerId)) {
+    throw new HttpsError("invalid-argument", "Media path does not belong to this Moment.");
+  }
+
+  const [blocked, connected] = await Promise.all([
+    isBidirectionallyBlocked(callerUid, ownerId),
+    visibility === "CONNECTIONS" ? isAcceptedConnection(callerUid, ownerId) : Promise.resolve(false),
+  ]);
+
+  let isParticipantOrInvited = false;
+  if (visibility === "INVITE_ONLY" && callerUid !== ownerId) {
+    const invitedIds = Array.isArray(moment.invitedIds)
+      ? moment.invitedIds.map((v: unknown) => String(v))
+      : [];
+    if (invitedIds.includes(callerUid)) {
+      isParticipantOrInvited = true;
+    } else {
+      const partSnap = await db
+        .collection("moments")
+        .doc(momentId)
+        .collection("participants")
+        .doc(callerUid)
+        .get();
+      isParticipantOrInvited = partSnap.exists;
+    }
+  }
+
+  const allowed = canViewMoment({
+    callerUid,
+    ownerId,
+    visibility,
+    isConnected: connected,
+    isBlocked: blocked,
+    isParticipantOrInvited,
+  });
+
+  if (!allowed) {
+    throw new HttpsError("permission-denied", "You do not have access to this Moment media.");
+  }
+
+  const file = getStorage().bucket(STORAGE_BUCKET).file(objectPath);
+  const [exists] = await file.exists();
+  if (!exists) {
+    throw new HttpsError("not-found", "Media object not found in Storage.");
+  }
+
+  const expiresAtMs = Date.now() + SIGNED_URL_TTL_MS;
+  const [signedUrl] = await file.getSignedUrl({
+    action: "read",
+    expires: expiresAtMs,
+  });
+
+  return { signedUrl, expiresAtMs };
+});
+
 /**
  * Step 1 — Owner initiates Closing and dispatches individual archive consent requests.
- * Runs server-side so consent requests and notifications are created atomically.
+ * Batch-reads existing archiveRequests in one round-trip and chunks writes under 500 ops.
  */
 export const initiateArchiveWorkflow = onCall(async (request) => {
   const callerUid = requireAuth(request.auth?.uid);
-  const momentId = String(request.data?.momentId ?? "").trim();
-  if (!momentId || !/^[a-zA-Z0-9_-]{1,128}$/.test(momentId)) {
+  const momentIdRaw = request.data?.momentId;
+  if (!isValidId(momentIdRaw)) {
     throw new HttpsError("invalid-argument", "Invalid momentId.");
   }
+  const momentId = momentIdRaw.trim();
 
   const momentRef = db.collection("moments").doc(momentId);
   const momentSnap = await momentRef.get();
@@ -62,60 +176,86 @@ export const initiateArchiveWorkflow = onCall(async (request) => {
     }
   });
 
-  const batch = db.batch();
-  batch.update(momentRef, {
-    lifecycle: "CLOSING",
-    updatedAt: FieldValue.serverTimestamp(),
-  });
+  // Batch-read existing archiveRequests to preserve idempotency without N+1 reads
+  const contributorIds = Array.from(contributors.keys());
+  const existingRequestIds = new Set<string>();
+  if (contributorIds.length > 0) {
+    const reqRefs = contributorIds.map((uid) =>
+      momentRef.collection("archiveRequests").doc(uid)
+    );
+    const existingSnaps = await db.getAll(...reqRefs);
+    existingSnaps.forEach((snap) => {
+      if (snap.exists) existingRequestIds.add(snap.id);
+    });
+  }
+
+  const operations: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
+  operations.push((batch) =>
+    batch.update(momentRef, {
+      lifecycle: "CLOSING",
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+  );
 
   let requestCount = 0;
   for (const [contributorId, contributorName] of contributors.entries()) {
-    const reqRef = momentRef.collection("archiveRequests").doc(contributorId);
-    const existing = await reqRef.get();
-    if (!existing.exists) {
-      batch.set(reqRef, {
-        momentId,
-        momentTitle: String(moment.title ?? "Moment").slice(0, 120),
-        momentOwnerId: callerUid,
-        contributorId,
-        contributorName,
-        status: "PENDING",
-        createdAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      });
+    if (!existingRequestIds.has(contributorId)) {
+      const reqRef = momentRef.collection("archiveRequests").doc(contributorId);
+      operations.push((batch) =>
+        batch.set(reqRef, {
+          momentId,
+          momentTitle: String(moment.title ?? "Moment").slice(0, 120),
+          momentOwnerId: callerUid,
+          contributorId,
+          contributorName,
+          status: "PENDING",
+          createdAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+      );
       requestCount++;
-    }
 
-    if (contributorId !== callerUid) {
-      const notifRef = db
-        .collection("users")
-        .doc(contributorId)
-        .collection("notifications")
-        .doc();
-      batch.set(notifRef, {
-        userId: contributorId,
-        actorId: callerUid,
-        actorName: String(moment.ownerDisplayName ?? "Owner").slice(0, 60),
-        kind: "ARCHIVE_CONSENT",
-        title: "Archive consent requested",
-        body: "Review whether your contribution should be preserved in the archive.",
-        targetId: momentId,
-        read: false,
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      if (contributorId !== callerUid) {
+        // Deterministic ID per (momentId, contributorId) guarantees idempotent notifications on retries
+        const notifRef = db
+          .collection("users")
+          .doc(contributorId)
+          .collection("notifications")
+          .doc(`archive_consent_${momentId}`);
+        operations.push((batch) =>
+          batch.set(notifRef, {
+            userId: contributorId,
+            actorId: callerUid,
+            actorName: String(moment.ownerDisplayName ?? "Owner").slice(0, 60),
+            kind: "ARCHIVE_CONSENT",
+            title: "Archive consent requested",
+            body: "Review whether your contribution should be preserved in the archive.",
+            targetId: momentId,
+            read: false,
+            createdAt: FieldValue.serverTimestamp(),
+          })
+        );
+      }
     }
   }
 
-  batch.set(momentRef.collection("events").doc(), {
-    momentId,
-    actorId: callerUid,
-    actorName: String(moment.ownerDisplayName ?? "Owner").slice(0, 60),
-    eventType: "CLOSING",
-    summary: `Initiated closing; dispatched ${requestCount} consent request(s)`,
-    createdAt: FieldValue.serverTimestamp(),
-  });
+  operations.push((batch) =>
+    batch.set(momentRef.collection("events").doc(), {
+      momentId,
+      actorId: callerUid,
+      actorName: String(moment.ownerDisplayName ?? "Owner").slice(0, 60),
+      eventType: "CLOSING",
+      summary: `Initiated closing; dispatched ${requestCount} consent request(s)`,
+      createdAt: FieldValue.serverTimestamp(),
+    })
+  );
 
-  await batch.commit();
+  for (const opChunk of chunkArray(operations, FIRESTORE_BATCH_SAFE_LIMIT)) {
+    const batch = db.batch();
+    opChunk.forEach((apply) => apply(batch));
+    await batch.commit();
+  }
+
   return { status: "CLOSING", requestCount };
 });
 
@@ -125,12 +265,13 @@ export const initiateArchiveWorkflow = onCall(async (request) => {
  */
 export const recordArchiveConsent = onCall(async (request) => {
   const callerUid = requireAuth(request.auth?.uid);
-  const momentId = String(request.data?.momentId ?? "").trim();
+  const momentIdRaw = request.data?.momentId;
   const decision = String(request.data?.decision ?? "").trim();
 
-  if (!momentId || !/^[a-zA-Z0-9_-]{1,128}$/.test(momentId)) {
+  if (!isValidId(momentIdRaw)) {
     throw new HttpsError("invalid-argument", "Invalid momentId.");
   }
+  const momentId = momentIdRaw.trim();
   if (decision !== "APPROVED" && decision !== "DECLINED") {
     throw new HttpsError("invalid-argument", "Decision must be APPROVED or DECLINED.");
   }
@@ -152,23 +293,32 @@ export const recordArchiveConsent = onCall(async (request) => {
     throw new HttpsError("not-found", "No contributions authored by you in this Moment.");
   }
 
-  const batch = db.batch();
+  const operations: Array<(batch: FirebaseFirestore.WriteBatch) => void> = [];
   const reqRef = momentRef.collection("archiveRequests").doc(callerUid);
   const reqSnap = await reqRef.get();
   if (reqSnap.exists) {
-    batch.update(reqRef, {
-      status: decision,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    operations.push((batch) =>
+      batch.update(reqRef, {
+        status: decision,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    );
   }
   myContribs.docs.forEach((doc) => {
-    batch.update(doc.ref, {
-      archiveConsent: decision,
-      updatedAt: FieldValue.serverTimestamp(),
-    });
+    operations.push((batch) =>
+      batch.update(doc.ref, {
+        archiveConsent: decision,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    );
   });
 
-  await batch.commit();
+  for (const opChunk of chunkArray(operations, FIRESTORE_BATCH_SAFE_LIMIT)) {
+    const batch = db.batch();
+    opChunk.forEach((apply) => apply(batch));
+    await batch.commit();
+  }
+
   return { decision, updatedContributions: myContribs.size };
 });
 
@@ -178,10 +328,11 @@ export const recordArchiveConsent = onCall(async (request) => {
  */
 export const finalizeMomentArchive = onCall(async (request) => {
   const callerUid = requireAuth(request.auth?.uid);
-  const momentId = String(request.data?.momentId ?? "").trim();
-  if (!momentId || !/^[a-zA-Z0-9_-]{1,128}$/.test(momentId)) {
+  const momentIdRaw = request.data?.momentId;
+  if (!isValidId(momentIdRaw)) {
     throw new HttpsError("invalid-argument", "Invalid momentId.");
   }
+  const momentId = momentIdRaw.trim();
 
   const momentRef = db.collection("moments").doc(momentId);
   const momentSnap = await momentRef.get();
@@ -197,16 +348,12 @@ export const finalizeMomentArchive = onCall(async (request) => {
   }
 
   const contribSnap = await momentRef.collection("contributions").get();
-  const approvedIds: string[] = [];
-  let excludedCount = 0;
-
-  contribSnap.docs.forEach((doc) => {
-    if (doc.data().archiveConsent === "APPROVED") {
-      approvedIds.push(doc.id);
-    } else {
-      excludedCount++;
-    }
-  });
+  const { approvedIds, excludedCount } = partitionArchiveContributions(
+    contribSnap.docs.map((doc) => ({
+      id: doc.id,
+      archiveConsent: doc.data().archiveConsent,
+    }))
+  );
 
   const batch = db.batch();
   batch.set(momentRef.collection("archiveSnapshot").doc("final"), {
@@ -237,7 +384,7 @@ export const finalizeMomentArchive = onCall(async (request) => {
 
 /**
  * Privacy-safe FCM push dispatch triggered on notification creation.
- * Checks recipient's notificationsEnabled preference, redacts private Moment content,
+ * Checks recipient's notificationsEnabled preference, redacts private/unverified Moment content,
  * and prunes stale registration tokens.
  */
 export const onNotificationCreated = onDocumentCreated(
@@ -248,9 +395,8 @@ export const onNotificationCreated = onDocumentCreated(
   async (event) => {
     const userId = event.params.userId;
     const notif = event.data?.data();
-    if (!notif) return;
+    if (!notif || !isValidId(userId)) return;
 
-    // Respect user notification preference
     const privSnap = await db
       .collection("users")
       .doc(userId)
@@ -268,14 +414,14 @@ export const onNotificationCreated = onDocumentCreated(
       .get();
     if (tokenSnap.empty) return;
 
-    // Redact Moment content if target Moment is not PUBLIC
-    let isPrivate = false;
-    const targetId = String(notif.targetId ?? "");
-    if (targetId && notif.kind !== "CONNECTION_REQUEST") {
+    // Fail-closed privacy check: assume non-public unless target Moment is confirmed PUBLIC
+    const targetId = typeof notif.targetId === "string" ? notif.targetId.trim() : "";
+    let isPublicTarget = false;
+    if (notif.kind === "CONNECTION_REQUEST") {
+      isPublicTarget = true;
+    } else if (isValidId(targetId)) {
       const mSnap = await db.collection("moments").doc(targetId).get();
-      if (mSnap.exists && mSnap.data()?.visibility !== "PUBLIC") {
-        isPrivate = true;
-      }
+      isPublicTarget = mSnap.exists && mSnap.data()?.visibility === "PUBLIC";
     }
 
     const tokens = tokenSnap.docs
@@ -283,23 +429,23 @@ export const onNotificationCreated = onDocumentCreated(
       .filter((t) => t.length > 0);
     if (tokens.length === 0) return;
 
+    const payload = buildSafeNotificationPayload({
+      kind: notif.kind,
+      title: notif.title,
+      body: notif.body,
+      targetId,
+      isPublicTarget,
+    });
+
     const response = await getMessaging().sendEachForMulticast({
       tokens,
-      data: {
-        kind: String(notif.kind ?? ""),
-        momentId: targetId,
-        isPrivate: isPrivate ? "true" : "false",
-        title: isPrivate ? "MOMENTA" : String(notif.title ?? "MOMENTA").slice(0, 80),
-        body: isPrivate
-          ? "You have a new update inside a private Moment."
-          : String(notif.body ?? "").slice(0, 160),
-      },
+      data: payload,
       android: {
         priority: "normal",
       },
     });
 
-    // Clean up invalid tokens
+    // Clean up invalid registration tokens
     const deletePromises: Promise<unknown>[] = [];
     response.responses.forEach((res, idx) => {
       const code = res.error?.code;
