@@ -144,8 +144,8 @@ jobs:
         env:
           EXPECTED_APP_ID: "com.aistudio.momenta.lvngmt"
           EXPECTED_VERSION_CODE: ${{ steps.version.outputs.version_code }}
-          EXPECTED_SHA1: "afcafcf985cb3c4e57a5b44e08cb2452cc0e4325"
-          EXPECTED_SHA256: "fa5a0ca19b700f07b8fe887bea6d10d49f52a099854e00f0ad9e5c7b6c464bc8"
+          EXPECTED_SHA1: "61001ab8b190ecb0916a2b1c922507ddf39b833d"
+          EXPECTED_SHA256: "05367ddeef5aeb757b3912534c4913e77f57767a4b0a52f42d01c0f99a2d8dfc"
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -s "$APK_PATH" ]; then
