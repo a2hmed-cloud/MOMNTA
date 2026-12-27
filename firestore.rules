@@ -1,0 +1,573 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTs(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
+    }
+
+    function getMoment(momentId) {
+      return get(/databases/$(database)/documents/moments/$(momentId)).data;
+    }
+
+    function momentExists(momentId) {
+      return exists(/databases/$(database)/documents/moments/$(momentId));
+    }
+
+    // --- SCHEMA VALIDATION HELPERS ---
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
+             data.pseudonym is string && data.pseudonym.size() <= 40 &&
+             isOptString(data, 'bio', 280) &&
+             isOptString(data, 'avatarUrl', 500) &&
+             data.language in ['EN', 'AR'] &&
+             (!('interests' in data) || isBoundedStringList(data.interests, 16)) &&
+             (!('momentsCount' in data) || (data.momentsCount is int && data.momentsCount >= 0)) &&
+             (!('contributionsCount' in data) || (data.contributionsCount is int && data.contributionsCount >= 0)) &&
+             (!('remixesCount' in data) || (data.remixesCount is int && data.remixesCount >= 0)) &&
+             data.onboardingComplete is bool &&
+             (!('verified' in data) || data.verified is bool) &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             isOptString(data, 'email', 160) &&
+             isOptString(data, 'realName', 100) &&
+             data.activityVisibility in ['PUBLIC', 'CONNECTIONS', 'PRIVATE'] &&
+             data.defaultArchiveConsent in ['ASK_EVERY_TIME', 'AUTO_DECLINE'] &&
+             (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidSavedMoment(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             data.title is string && data.title.size() <= 140 &&
+             data.momentType in ['EXPRESSION', 'QUESTION', 'CREATION', 'DISCOVERY', 'CHALLENGE', 'GATHERING'] &&
+             isOptString(data, 'ownerDisplayName', 60) &&
+             isValidServerTs(data.savedAt);
+    }
+
+    function isValidNotification(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.actorId is string && data.actorId.size() > 0 && data.actorId.size() <= 128 &&
+             isOptString(data, 'actorName', 60) &&
+             data.kind in ['RESONATED', 'JOINED', 'CONTRIBUTED', 'REMIXED', 'CONNECTION_REQUEST', 'ARCHIVE_CONSENT', 'MESSAGE'] &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             isOptString(data, 'body', 280) &&
+             isOptString(data, 'targetId', 128) &&
+             data.read is bool &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function isValidMoment(data) {
+      return data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             data.ownerDisplayName is string && data.ownerDisplayName.size() >= 1 && data.ownerDisplayName.size() <= 60 &&
+             isOptString(data, 'ownerPseudonym', 40) &&
+             data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
+             data.description is string && data.description.size() >= 1 && data.description.size() <= 1500 &&
+             isOptString(data, 'purpose', 280) &&
+             data.type in ['EXPRESSION', 'QUESTION', 'CREATION', 'DISCOVERY', 'CHALLENGE', 'GATHERING'] &&
+             data.visibility in ['PUBLIC', 'CONNECTIONS', 'PRIVATE', 'INVITE_ONLY'] &&
+             data.participation in ['OPEN', 'APPROVAL_REQUIRED', 'VIEW_ONLY', 'OWNER_AND_MODS'] &&
+             data.lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING', 'CLOSING', 'ARCHIVED'] &&
+             isBoundedStringList(data.tags, 8) &&
+             isOptString(data, 'coverKey', 600) &&
+             isOptString(data, 'originMomentId', 128) &&
+             isOptString(data, 'originTitle', 120) &&
+             isOptString(data, 'originOwnerId', 128) &&
+             data.rippleGeneration is int && data.rippleGeneration >= 0 && data.rippleGeneration <= 50 &&
+             isBoundedStringList(data.participantUids, 100) &&
+             isBoundedStringList(data.invitedUids, 50) &&
+             isBoundedStringList(data.moderatorUids, 10) &&
+             data.resonatedCount is int && data.resonatedCount >= 0 &&
+             data.contributionCount is int && data.contributionCount >= 0 &&
+             data.remixCount is int && data.remixCount >= 0 &&
+             data.participantCount is int && data.participantCount >= 0 &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidContribution(data) {
+      return data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             data.momentOwnerId is string && data.momentOwnerId.size() > 0 && data.momentOwnerId.size() <= 128 &&
+             data.authorId is string && data.authorId.size() > 0 && data.authorId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 60 &&
+             isOptString(data, 'authorPseudonym', 40) &&
+             data.contentType in ['TEXT', 'STRUCTURED_ANSWER', 'LINK', 'IMAGE'] &&
+             data.body is string && data.body.size() <= 2000 &&
+             isOptString(data, 'linkUrl', 500) &&
+             isOptString(data, 'imageUri', 800) &&
+             isOptString(data, 'structuredPrompt', 200) &&
+             isOptString(data, 'structuredAnswer', 1000) &&
+             data.archiveConsent in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidMomentEvent(data) {
+      return data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             data.actorId is string && data.actorId.size() > 0 && data.actorId.size() <= 128 &&
+             isOptString(data, 'actorName', 60) &&
+             data.eventType is string && data.eventType.size() >= 1 && data.eventType.size() <= 40 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function isValidResonance(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function isValidArchiveRequest(data) {
+      return data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             data.momentTitle is string && data.momentTitle.size() >= 1 && data.momentTitle.size() <= 120 &&
+             data.momentOwnerId is string && data.momentOwnerId.size() > 0 && data.momentOwnerId.size() <= 128 &&
+             data.contributorId is string && data.contributorId.size() > 0 && data.contributorId.size() <= 128 &&
+             isOptString(data, 'contributorName', 60) &&
+             data.status in ['PENDING', 'APPROVED', 'DECLINED'] &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidConnection(data) {
+      return data.requesterId is string && data.requesterId.size() > 0 && data.requesterId.size() <= 128 &&
+             isOptString(data, 'requesterName', 60) &&
+             data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128 &&
+             isOptString(data, 'targetName', 60) &&
+             data.memberUids is list && data.memberUids.size() == 2 &&
+             data.requesterId in data.memberUids && data.targetId in data.memberUids &&
+             data.requesterId != data.targetId &&
+             data.status in ['PENDING', 'ACCEPTED'] &&
+             isOptString(data, 'note', 240) &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidBlock(data) {
+      return data.blockerId is string && data.blockerId.size() > 0 && data.blockerId.size() <= 128 &&
+             data.blockedId is string && data.blockedId.size() > 0 && data.blockedId.size() <= 128 &&
+             data.blockerId != data.blockedId &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function isValidReport(data) {
+      return data.reporterId is string && data.reporterId.size() > 0 && data.reporterId.size() <= 128 &&
+             data.targetType in ['MOMENT', 'CONTRIBUTION', 'USER', 'MESSAGE'] &&
+             data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128 &&
+             data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 500 &&
+             data.status == 'SUBMITTED' &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function isValidConversation(data) {
+      return data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
+             data.memberUids[0] is string &&
+             (!('memberNames' in data) || isBoundedStringList(data.memberNames, 10)) &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+             isOptString(data, 'lastMessagePreview', 200) &&
+             isOptString(data, 'originMomentId', 128) &&
+             isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidMessage(data) {
+      return data.conversationId is string && data.conversationId.size() > 0 && data.conversationId.size() <= 128 &&
+             data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
+             data.senderId in data.memberUids &&
+             isBoundedStringList(data.readByUids, 10) &&
+             isValidServerTs(data.createdAt);
+    }
+
+    function canViewMomentData(m) {
+      return isSignedIn() && (
+        m.visibility == 'PUBLIC' ||
+        m.ownerId == request.auth.uid ||
+        request.auth.uid in m.invitedUids ||
+        request.auth.uid in m.participantUids
+      );
+    }
+
+    function canContributeToMoment(m) {
+      return isSignedIn() &&
+        m.lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING'] && (
+          m.ownerId == request.auth.uid ||
+          request.auth.uid in m.moderatorUids ||
+          (m.participation == 'OPEN' && canViewMomentData(m)) ||
+          (m.participation == 'APPROVAL_REQUIRED' && request.auth.uid in m.participantUids)
+        );
+    }
+
+    // --- /users/{userId} (Hybrid Public Profile — NO PII) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && existing().onboardingComplete == true;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       (!('verified' in incoming()) || incoming().verified == false) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'pseudonym', 'language', 'onboardingComplete', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'pseudonym', 'bio', 'avatarUrl', 'language', 'interests', 'momentsCount', 'contributionsCount', 'remixesCount', 'onboardingComplete', 'verified', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (!('verified' in incoming()) || incoming().verified == existing().verified) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'pseudonym', 'bio', 'avatarUrl', 'language', 'interests', 'momentsCount', 'contributionsCount', 'remixesCount', 'onboardingComplete', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Owner-only private PII & preferences
+      match /private/{docId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'activityVisibility', 'defaultArchiveConsent', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                         isValidUserPrivateInfo(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         isValidUserPrivateInfo(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(docId);
+      }
+
+      // Owner-only saved Moments
+      match /saved/{momentId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(momentId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().momentId == momentId &&
+                         incoming().keys().hasAll(['userId', 'momentId', 'title', 'momentType', 'savedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'momentId', 'title', 'momentType', 'ownerDisplayName', 'savedAt']) &&
+                         isValidSavedMoment(incoming());
+        allow delete: if isOwner(userId) && isValidId(momentId);
+      }
+
+      // User-scoped notifications
+      match /notifications/{notificationId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isSignedIn() &&
+                         isValidId(notificationId) &&
+                         incoming().userId == userId &&
+                         incoming().actorId == request.auth.uid &&
+                         incoming().read == false &&
+                         incoming().keys().hasAll(['userId', 'actorId', 'kind', 'title', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'actorId', 'actorName', 'kind', 'title', 'body', 'targetId', 'read', 'createdAt']) &&
+                         isValidNotification(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(notificationId) &&
+                         isValidNotification(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().actorId == existing().actorId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+        allow delete: if isOwner(userId) && isValidId(notificationId);
+      }
+    }
+
+    // --- /moments/{momentId} ---
+    match /moments/{momentId} {
+      allow get: if isValidId(momentId) && canViewMomentData(existing());
+      allow list: if isSignedIn() && (
+        existing().visibility == 'PUBLIC' ||
+        existing().ownerId == request.auth.uid ||
+        request.auth.uid in existing().invitedUids ||
+        request.auth.uid in existing().participantUids
+      );
+
+      allow create: if isSignedIn() &&
+                       isValidId(momentId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().lifecycle in ['CREATED', 'ACTIVE'] &&
+                       incoming().resonatedCount == 0 &&
+                       incoming().contributionCount == 0 &&
+                       incoming().remixCount == 0 &&
+                       incoming().keys().hasAll(['ownerId', 'ownerDisplayName', 'title', 'description', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'participantUids', 'invitedUids', 'moderatorUids', 'rippleGeneration', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerDisplayName', 'ownerPseudonym', 'title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'originMomentId', 'originTitle', 'originOwnerId', 'rippleGeneration', 'participantUids', 'invitedUids', 'moderatorUids', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
+                       isValidMoment(incoming());
+
+      // Terminal state lock: ARCHIVED Moments are strictly read-only
+      allow update: if isSignedIn() &&
+                       isValidId(momentId) &&
+                       existing().lifecycle != 'ARCHIVED' &&
+                       isValidMoment(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt && (
+                         // Action 1: Owner manages metadata, Mixed Access, or lifecycle
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'invitedUids', 'moderatorUids', 'updatedAt'])) ||
+                         // Action 2: Viewer joins an OPEN Moment
+                         (canViewMomentData(existing()) &&
+                          existing().participation == 'OPEN' &&
+                          existing().lifecycle in ['ACTIVE', 'EVOLVING'] &&
+                          request.auth.uid in incoming().participantUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participantCount', 'updatedAt'])) ||
+                         // Action 3: Viewer updates aggregate Resonance counter
+                         (canViewMomentData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['resonatedCount', 'updatedAt']) &&
+                          (incoming().resonatedCount == existing().resonatedCount + 1 || incoming().resonatedCount == existing().resonatedCount - 1)) ||
+                         // Action 4: Contributor increments contribution count (and evolves ACTIVE -> EVOLVING)
+                         (canContributeToMoment(existing()) &&
+                          incoming().contributionCount == existing().contributionCount + 1 &&
+                          (incoming().lifecycle == existing().lifecycle || (existing().lifecycle == 'ACTIVE' && incoming().lifecycle == 'EVOLVING')) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['contributionCount', 'lifecycle', 'updatedAt'])) ||
+                         // Action 5: Ripple remix counter increment
+                         (canViewMomentData(existing()) &&
+                          incoming().remixCount == existing().remixCount + 1 &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['remixCount', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(momentId) && existing().ownerId == request.auth.uid && existing().lifecycle != 'ARCHIVED';
+
+      // --- Contributions (Individual Archive Consent Protected) ---
+      match /contributions/{contributionId} {
+        allow get: if isValidId(contributionId) && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+        allow list: if isSignedIn() && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+
+        allow create: if isSignedIn() &&
+                         isValidId(contributionId) &&
+                         momentExists(momentId) &&
+                         canContributeToMoment(getMoment(momentId)) &&
+                         incoming().momentId == momentId &&
+                         incoming().momentOwnerId == getMoment(momentId).ownerId &&
+                         incoming().authorId == request.auth.uid &&
+                         incoming().archiveConsent == 'PENDING' &&
+                         incoming().keys().hasAll(['momentId', 'momentOwnerId', 'authorId', 'authorName', 'contentType', 'body', 'archiveConsent', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['momentId', 'momentOwnerId', 'authorId', 'authorName', 'authorPseudonym', 'contentType', 'body', 'linkUrl', 'imageUri', 'structuredPrompt', 'structuredAnswer', 'archiveConsent', 'createdAt', 'updatedAt']) &&
+                         isValidContribution(incoming());
+
+        // CRITICAL: Only the contribution author can modify their own archiveConsent.
+        // Owners and moderators are strictly forbidden from approving/declining on behalf of others.
+        allow update: if isSignedIn() &&
+                         isValidId(contributionId) &&
+                         isValidContribution(incoming()) &&
+                         incoming().authorId == existing().authorId &&
+                         incoming().momentId == existing().momentId &&
+                         incoming().momentOwnerId == existing().momentOwnerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().authorId == request.auth.uid && (
+                           // Consent decision allowed during ACTIVE, EVOLVING, CLOSING
+                           (incoming().diff(existing()).affectedKeys().hasOnly(['archiveConsent', 'updatedAt'])) ||
+                           // Content edit allowed only before CLOSING/ARCHIVED
+                           (momentExists(momentId) &&
+                            getMoment(momentId).lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING'] &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['body', 'linkUrl', 'structuredAnswer', 'updatedAt']))
+                         );
+
+        allow delete: if isSignedIn() && isValidId(contributionId) && existing().authorId == request.auth.uid;
+      }
+
+      // --- Chronological Event History ---
+      match /events/{eventId} {
+        allow get, list: if isSignedIn() && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+        allow create: if isSignedIn() &&
+                         isValidId(eventId) &&
+                         momentExists(momentId) &&
+                         canViewMomentData(getMoment(momentId)) &&
+                         incoming().momentId == momentId &&
+                         incoming().actorId == request.auth.uid &&
+                         incoming().keys().hasAll(['momentId', 'actorId', 'eventType', 'summary', 'createdAt']) &&
+                         incoming().keys().hasOnly(['momentId', 'actorId', 'actorName', 'eventType', 'summary', 'createdAt']) &&
+                         isValidMomentEvent(incoming());
+      }
+
+      // --- Resonances ---
+      match /resonances/{userId} {
+        allow get, list: if isSignedIn() && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+        allow create: if isOwner(userId) &&
+                         momentExists(momentId) &&
+                         canViewMomentData(getMoment(momentId)) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().momentId == momentId &&
+                         incoming().keys().hasAll(['userId', 'momentId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'momentId', 'createdAt']) &&
+                         isValidResonance(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      // --- Individual Archive Consent Requests ---
+      match /archiveRequests/{contributorId} {
+        allow get: if isSignedIn() && isValidId(contributorId) && (
+          existing().momentOwnerId == request.auth.uid ||
+          existing().contributorId == request.auth.uid
+        );
+        allow list: if isSignedIn() && (
+          existing().momentOwnerId == request.auth.uid ||
+          existing().contributorId == request.auth.uid
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(contributorId) &&
+                         momentExists(momentId) &&
+                         getMoment(momentId).ownerId == request.auth.uid &&
+                         incoming().momentId == momentId &&
+                         incoming().momentOwnerId == request.auth.uid &&
+                         incoming().contributorId == contributorId &&
+                         incoming().status == 'PENDING' &&
+                         incoming().keys().hasAll(['momentId', 'momentTitle', 'momentOwnerId', 'contributorId', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['momentId', 'momentTitle', 'momentOwnerId', 'contributorId', 'contributorName', 'status', 'createdAt', 'updatedAt']) &&
+                         isValidArchiveRequest(incoming());
+
+        // CRITICAL: Only the contributor themselves can decide APPROVED / DECLINED.
+        allow update: if isSignedIn() &&
+                         isValidId(contributorId) &&
+                         isValidArchiveRequest(incoming()) &&
+                         existing().contributorId == request.auth.uid &&
+                         incoming().contributorId == existing().contributorId &&
+                         incoming().momentOwnerId == existing().momentOwnerId &&
+                         incoming().momentId == existing().momentId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      }
+    }
+
+    // --- /connections/{connectionId} ---
+    match /connections/{connectionId} {
+      allow get: if isSignedIn() && isValidId(connectionId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(connectionId) &&
+                       incoming().requesterId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll(['requesterId', 'targetId', 'memberUids', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['requesterId', 'requesterName', 'targetId', 'targetName', 'memberUids', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidConnection(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(connectionId) &&
+                       isValidConnection(incoming()) &&
+                       existing().targetId == request.auth.uid &&
+                       existing().status == 'PENDING' &&
+                       incoming().status == 'ACCEPTED' &&
+                       incoming().requesterId == existing().requesterId &&
+                       incoming().targetId == existing().targetId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(connectionId) && request.auth.uid in existing().memberUids;
+    }
+
+    // --- /blocks/{blockId} ---
+    match /blocks/{blockId} {
+      allow get: if isSignedIn() && isValidId(blockId) && existing().blockerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().blockerId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(blockId) &&
+                       incoming().blockerId == request.auth.uid &&
+                       incoming().keys().hasAll(['blockerId', 'blockedId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['blockerId', 'blockedId', 'createdAt']) &&
+                       isValidBlock(incoming());
+      allow delete: if isSignedIn() && isValidId(blockId) && existing().blockerId == request.auth.uid;
+    }
+
+    // --- /reports/{reportId} ---
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && existing().reporterId == request.auth.uid;
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().reporterId == request.auth.uid &&
+                       incoming().status == 'SUBMITTED' &&
+                       incoming().keys().hasAll(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+                       incoming().keys().hasOnly(['reporterId', 'targetType', 'targetId', 'reason', 'status', 'createdAt']) &&
+                       isValidReport(incoming());
+    }
+
+    // --- /conversations/{conversationId} (Independent of Moment lifecycle) ---
+    match /conversations/{conversationId} {
+      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().memberUids;
+      allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().keys().hasAll(['memberUids', 'title', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'originMomentId', 'createdAt', 'updatedAt']) &&
+                       isValidConversation(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(conversationId) &&
+                       isValidConversation(incoming()) &&
+                       request.auth.uid in existing().memberUids &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'updatedAt']);
+
+      // Messages with denormalized memberUids (no parent get() needed on list)
+      match /messages/{messageId} {
+        allow get: if isSignedIn() && isValidId(messageId) && request.auth.uid in existing().memberUids;
+        allow list: if isSignedIn() && request.auth.uid in existing().memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(messageId) &&
+                         incoming().conversationId == conversationId &&
+                         incoming().senderId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
+                         isValidMessage(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(messageId) &&
+                         isValidMessage(incoming()) &&
+                         request.auth.uid in existing().memberUids &&
+                         incoming().senderId == existing().senderId &&
+                         incoming().body == existing().body &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']);
+      }
+    }
+  }
+}

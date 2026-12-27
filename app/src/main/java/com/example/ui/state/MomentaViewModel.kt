@@ -1,0 +1,377 @@
+package com.example.ui.state
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.core.common.AppLanguage
+import com.example.core.firebase.isPureCancellation
+import com.example.core.firebase.unwrapFirestoreError
+import com.example.data.repository.MomentaContainer
+import com.example.data.repository.MomentSuggestion
+import com.example.domain.model.AppNotification
+import com.example.domain.model.BlockRecord
+import com.example.domain.model.ConnectionEdge
+import com.example.domain.model.Conversation
+import com.example.domain.model.Moment
+import com.example.domain.model.MomentType
+import com.example.domain.model.MomentVisibility
+import com.example.domain.model.ParticipationPermission
+import com.example.domain.model.PulseChannel
+import com.example.domain.model.SavedMoment
+import com.example.domain.model.UserPrivateInfo
+import com.example.domain.model.UserProfile
+import com.example.domain.ranking.PulseRankingEngine
+import com.example.domain.ranking.RankedMoment
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class MomentaViewModel(
+    val currentUserId: String,
+    private val container: MomentaContainer
+) : ViewModel() {
+
+    private val _selectedChannel = MutableStateFlow(PulseChannel.FOR_YOU)
+    val selectedChannel: StateFlow<PulseChannel> = _selectedChannel.asStateFlow()
+
+    private val _exploreQuery = MutableStateFlow("")
+    val exploreQuery: StateFlow<String> = _exploreQuery.asStateFlow()
+
+    private val _exploreTypeFilter = MutableStateFlow<MomentType?>(null)
+    val exploreTypeFilter: StateFlow<MomentType?> = _exploreTypeFilter.asStateFlow()
+
+    private val _feedbackMessage = MutableStateFlow<String?>(null)
+    val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _aiSuggestionState = MutableStateFlow<UiState<MomentSuggestion>?>(null)
+    val aiSuggestionState: StateFlow<UiState<MomentSuggestion>?> = _aiSuggestionState.asStateFlow()
+
+    val profileState: StateFlow<UiState<UserProfile?>> = container.profileRepository
+        .observeProfile(currentUserId)
+        .map<UserProfile?, UiState<UserProfile?>> { UiState.Success(it) }
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(UiState.Error(error.unwrapFirestoreError().message ?: "Failed to load profile"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
+
+    val privateInfoState: StateFlow<UserPrivateInfo?> = container.profileRepository
+        .observePrivateInfo(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
+
+    val publicMomentsState: StateFlow<UiState<List<Moment>>> = container.momentRepository
+        .observePublicMoments()
+        .map<List<Moment>, UiState<List<Moment>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(UiState.Error(error.unwrapFirestoreError().message ?: "Failed to load Moments"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
+
+    val myMomentsState: StateFlow<UiState<List<Moment>>> = container.momentRepository
+        .observeMyMoments(currentUserId)
+        .map<List<Moment>, UiState<List<Moment>>> { UiState.Success(it) }
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(UiState.Error(error.unwrapFirestoreError().message ?: "Failed to load your Moments"))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
+
+    val savedMoments: StateFlow<List<SavedMoment>> = container.profileRepository
+        .observeSavedMoments(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val notifications: StateFlow<List<AppNotification>> = container.profileRepository
+        .observeNotifications(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val directoryProfiles: StateFlow<List<UserProfile>> = container.profileRepository
+        .observeDirectoryProfiles()
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val connections: StateFlow<List<ConnectionEdge>> = container.socialRepository
+        .observeConnections(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val blocks: StateFlow<List<BlockRecord>> = container.socialRepository
+        .observeBlocks(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val conversations: StateFlow<List<Conversation>> = container.socialRepository
+        .observeConversations(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val pulseMoments: StateFlow<UiState<List<RankedMoment>>> = combine(
+        publicMomentsState,
+        profileState,
+        selectedChannel,
+        blocks
+    ) { momentsUi, profUi, channel, blockList ->
+        when (momentsUi) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(momentsUi.message)
+            is UiState.Success -> {
+                val interests = (profUi as? UiState.Success)?.data?.interests.orEmpty()
+                val blockedIds = blockList.map { it.blockedId }.toSet()
+                val ranked = PulseRankingEngine.rank(
+                    moments = momentsUi.data,
+                    userInterests = interests,
+                    channel = channel,
+                    currentUserId = currentUserId,
+                    blockedIds = blockedIds
+                )
+                UiState.Success(ranked)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
+
+    fun selectChannel(channel: PulseChannel) { _selectedChannel.value = channel }
+    fun setExploreQuery(q: String) { _exploreQuery.value = q }
+    fun setExploreTypeFilter(type: MomentType?) { _exploreTypeFilter.value = type }
+    fun clearFeedback() { _feedbackMessage.value = null }
+    fun clearAiSuggestion() { _aiSuggestionState.value = null }
+
+    fun setLanguage(language: AppLanguage) {
+        viewModelScope.launch {
+            container.preferences.setLanguage(language)
+            val prof = (profileState.value as? UiState.Success)?.data
+            if (prof != null && prof.onboardingComplete) {
+                container.profileRepository.updateProfile(
+                    displayName = prof.displayName,
+                    pseudonym = prof.pseudonym,
+                    bio = prof.bio,
+                    languageCode = language.code,
+                    interests = prof.interests
+                )
+            }
+        }
+    }
+
+    fun completeOnboarding(
+        displayName: String,
+        pseudonym: String,
+        bio: String,
+        language: AppLanguage,
+        interests: List<String>,
+        email: String?,
+        realName: String?,
+        onDone: () -> Unit
+    ) {
+        viewModelScope.launch {
+            container.preferences.setLanguage(language)
+            val res = container.profileRepository.completeOnboarding(
+                displayName = displayName,
+                pseudonym = pseudonym,
+                bio = bio,
+                languageCode = language.code,
+                interests = interests,
+                email = email,
+                realName = realName
+            )
+            res.onSuccess { onDone() }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Failed to save profile." }
+        }
+    }
+
+    fun updateProfile(displayName: String, pseudonym: String, bio: String, language: AppLanguage, interests: List<String>) {
+        viewModelScope.launch {
+            container.preferences.setLanguage(language)
+            container.profileRepository.updateProfile(displayName, pseudonym, bio, language.code, interests)
+                .onSuccess { _feedbackMessage.value = if (language == AppLanguage.AR) "تم حفظ الملف" else "Profile updated" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Update failed." }
+        }
+    }
+
+    fun updatePrivacy(activityVisibility: String, defaultArchiveConsent: String, notificationsEnabled: Boolean) {
+        viewModelScope.launch {
+            container.profileRepository.updatePrivacySettings(activityVisibility, defaultArchiveConsent, notificationsEnabled)
+                .onSuccess { _feedbackMessage.value = "Privacy preferences saved" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Failed to update privacy settings." }
+        }
+    }
+
+    fun createMoment(
+        title: String,
+        description: String,
+        purpose: String,
+        type: MomentType,
+        visibility: MomentVisibility,
+        participation: ParticipationPermission,
+        tags: List<String>,
+        coverKey: String,
+        originMoment: Moment? = null,
+        onCreated: (String) -> Unit
+    ) {
+        val prof = (profileState.value as? UiState.Success)?.data
+        val displayName = prof?.displayName?.ifBlank { "Member" } ?: "Member"
+        val pseudonym = prof?.pseudonym.orEmpty()
+        viewModelScope.launch {
+            val res = container.momentRepository.createMoment(
+                ownerDisplayName = displayName,
+                ownerPseudonym = pseudonym,
+                title = title,
+                description = description,
+                purpose = purpose,
+                type = type,
+                visibility = visibility,
+                participation = participation,
+                tags = tags,
+                coverKey = coverKey,
+                originMoment = originMoment
+            )
+            res.onSuccess { id ->
+                clearAiSuggestion()
+                onCreated(id)
+            }.onFailure {
+                _feedbackMessage.value = it.localizedMessage ?: "Could not create Moment."
+            }
+        }
+    }
+
+    fun requestAiMomentSuggestion(title: String, description: String, isArabic: Boolean) {
+        if (title.isBlank() && description.isBlank()) {
+            _feedbackMessage.value = if (isArabic) "أضف عنواناً أو وصفاً أولاً" else "Add a title or description first."
+            return
+        }
+        viewModelScope.launch {
+            _aiSuggestionState.value = UiState.Loading
+            container.assistant.suggestMomentMetadata(title, description, isArabic)
+                .onSuccess { _aiSuggestionState.value = UiState.Success(it) }
+                .onFailure { _aiSuggestionState.value = UiState.Error(it.localizedMessage ?: "Assistant unavailable.") }
+        }
+    }
+
+    fun toggleSave(moment: Moment) {
+        val isCurrentlySaved = savedMoments.value.any { it.momentId == moment.id }
+        viewModelScope.launch {
+            container.momentRepository.toggleSaveMoment(moment, isCurrentlySaved)
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not update saved Moments." }
+        }
+    }
+
+    fun toggleResonate(moment: Moment) {
+        viewModelScope.launch {
+            // Simple toggle uses false->true quick path; detailed view tracks exact live resonance doc
+            container.momentRepository.toggleResonance(moment, false)
+                .onSuccess { _feedbackMessage.value = "Resonated" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not resonate right now." }
+        }
+    }
+
+    fun sendConnectionRequest(target: UserProfile, note: String = "") {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.sendConnectionRequest(myName, target.userId, target.displayName, note)
+                .onSuccess { _feedbackMessage.value = "Connection request sent" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Request failed." }
+        }
+    }
+
+    fun acceptConnection(edgeId: String) {
+        viewModelScope.launch {
+            container.socialRepository.acceptConnection(edgeId)
+                .onSuccess { _feedbackMessage.value = "Connection accepted" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not accept request." }
+        }
+    }
+
+    fun removeConnection(edgeId: String) {
+        viewModelScope.launch {
+            container.socialRepository.removeConnection(edgeId)
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not remove connection." }
+        }
+    }
+
+    fun blockUser(targetId: String) {
+        viewModelScope.launch {
+            container.socialRepository.blockUser(targetId)
+                .onSuccess { _feedbackMessage.value = "User blocked" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not block user." }
+        }
+    }
+
+    fun unblockUser(targetId: String) {
+        viewModelScope.launch {
+            container.socialRepository.unblockUser(targetId)
+                .onSuccess { _feedbackMessage.value = "User unblocked" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not unblock user." }
+        }
+    }
+
+    fun reportContent(targetType: String, targetId: String, reason: String) {
+        viewModelScope.launch {
+            container.socialRepository.submitReport(targetType, targetId, reason)
+                .onSuccess { _feedbackMessage.value = "Report submitted confidentially" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not submit report." }
+        }
+    }
+
+    fun startConversation(otherUserId: String, otherUserName: String, originMomentId: String? = null, onReady: (String) -> Unit) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.startOrOpenConversation(myName, otherUserId, otherUserName, originMomentId)
+                .onSuccess { convId -> onReady(convId) }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not open conversation." }
+        }
+    }
+
+    fun sendMessage(conversation: Conversation, body: String) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.sendMessage(conversation, myName, body)
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Message failed to send." }
+        }
+    }
+
+    fun markNotificationRead(notificationId: String) {
+        viewModelScope.launch {
+            container.profileRepository.markNotificationRead(notificationId)
+        }
+    }
+
+    fun observeMessages(conversationId: String) =
+        container.socialRepository.observeMessages(conversationId, currentUserId)
+
+    companion object {
+        fun factory(userId: String, container: MomentaContainer): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { MomentaViewModel(userId, container) }
+            }
+    }
+}

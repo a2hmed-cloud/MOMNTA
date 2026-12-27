@@ -1,0 +1,212 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Explore
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.designsystem.EditorialChip
+import com.example.core.designsystem.EditorialEmptyState
+import com.example.core.designsystem.EditorialErrorBanner
+import com.example.core.designsystem.MomentaBrandMark
+import com.example.core.designsystem.MomentCard
+import com.example.core.designsystem.MutedPurple
+import com.example.core.designsystem.NeutralAccent
+import com.example.core.designsystem.WarmBlack
+import com.example.core.designsystem.WarmIvory
+import com.example.core.designsystem.WarmSecondaryText
+import com.example.domain.model.Moment
+import com.example.domain.model.PulseChannel
+import com.example.domain.model.SavedMoment
+import com.example.domain.ranking.RankedMoment
+import com.example.ui.state.UiState
+
+@Composable
+fun PulseScreen(
+    isArabic: Boolean,
+    selectedChannel: PulseChannel,
+    pulseState: UiState<List<RankedMoment>>,
+    savedMoments: List<SavedMoment>,
+    unreadNotificationCount: Int,
+    onSelectChannel: (PulseChannel) -> Unit,
+    onOpenMoment: (String) -> Unit,
+    onResonate: (Moment) -> Unit,
+    onRemix: (Moment) -> Unit,
+    onSave: (Moment) -> Unit,
+    onCreateMoment: () -> Unit,
+    onOpenNotifications: () -> Unit
+) {
+    val savedIds = savedMoments.map { it.momentId }.toSet()
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmBlack)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp)
+        ) {
+            // Editorial header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    MomentaBrandMark(size = 34.dp)
+                    Column {
+                        Text(
+                            text = if (isArabic) "النبض" else "Pulse",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = WarmIvory
+                        )
+                        Text(
+                            text = stringResource(R.string.brand_slogan),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeutralAccent
+                        )
+                    }
+                }
+                Box {
+                    IconButton(
+                        onClick = onOpenNotifications,
+                        modifier = Modifier.testTag("notifications_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Notifications,
+                            contentDescription = if (isArabic) "الإشعارات" else "Notifications",
+                            tint = WarmIvory,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (unreadNotificationCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .align(Alignment.TopEnd)
+                                .padding(top = 10.dp, end = 10.dp)
+                                .clip(CircleShape)
+                                .background(MutedPurple)
+                        )
+                    }
+                }
+            }
+
+            // Three explainable discovery channels
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(PulseChannel.entries) { channel ->
+                    EditorialChip(
+                        label = channel.label(isArabic),
+                        selected = selectedChannel == channel,
+                        accentColor = MutedPurple,
+                        onClick = { onSelectChannel(channel) },
+                        modifier = Modifier.testTag("pulse_channel_${channel.name.lowercase()}")
+                    )
+                }
+            }
+
+            when (pulseState) {
+                is UiState.Loading -> {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp)
+                    }
+                }
+
+                is UiState.Error -> {
+                    Box(modifier = Modifier.padding(20.dp)) {
+                        EditorialErrorBanner(
+                            message = pulseState.message,
+                            retryLabel = stringResource(R.string.action_retry),
+                            onRetry = { onSelectChannel(selectedChannel) }
+                        )
+                    }
+                }
+
+                is UiState.Success -> {
+                    if (pulseState.data.isEmpty()) {
+                        EditorialEmptyState(
+                            icon = Icons.Outlined.Explore,
+                            title = stringResource(R.string.pulse_empty_title),
+                            subtitle = stringResource(R.string.pulse_empty_subtitle),
+                            actionLabel = if (isArabic) "إنشاء لحظة" else "Create a Moment",
+                            onAction = onCreateMoment
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item {
+                                Text(
+                                    text = when (selectedChannel) {
+                                        PulseChannel.FOR_YOU -> if (isArabic) "مختارات هادئة بحسب اهتماماتك والمشاركة الحقيقية." else "Curated calmly around relevance and meaningful participation."
+                                        PulseChannel.AROUND_INTERESTS -> if (isArabic) "لحظات متصلة بالمواضيع التي اخترتها." else "Living experiences anchored to your chosen interests."
+                                        PulseChannel.UNEXPECTED -> if (isArabic) "اكتشافات مغايرة خارج دائرتك المعتادة." else "Thoughtful discoveries beyond your usual circle."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WarmSecondaryText,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            items(pulseState.data, key = { it.moment.id }) { ranked ->
+                                MomentCard(
+                                    moment = ranked.moment,
+                                    isArabic = isArabic,
+                                    explanation = "${stringResource(R.string.pulse_why_prefix)} ${ranked.explanation(isArabic)}",
+                                    isSaved = ranked.moment.id in savedIds,
+                                    onOpen = { onOpenMoment(ranked.moment.id) },
+                                    onResonate = { onResonate(ranked.moment) },
+                                    onRemix = { onRemix(ranked.moment) },
+                                    onSave = { onSave(ranked.moment) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

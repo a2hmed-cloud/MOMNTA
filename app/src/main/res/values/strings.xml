@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MOMENTA</string>
+    <string name="brand_slogan">Every Moment Becomes Something More.</string>
+    <string name="brand_identity">The Social Network of Living Moments.</string>
+
+    <!-- Navigation -->
+    <string name="nav_pulse">Pulse</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_create">Create</string>
+    <string name="nav_connections">Connections</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome_title">Enter living moments.</string>
+    <string name="auth_welcome_subtitle">Create shared experiences that evolve through human participation, ripple into new creations, and honor individual consent.</string>
+    <string name="auth_sign_in_google">Continue with Google</string>
+    <string name="auth_signing_in">Signing in…</string>
+    <string name="auth_privacy_note">Your real account details stay private by default. You choose your public identity.</string>
+    <string name="auth_pillar_participate">Participate, don\'t just scroll</string>
+    <string name="auth_pillar_ripple">Ripple into new moments</string>
+    <string name="auth_pillar_consent">Consent-based archiving</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">Shape your presence</string>
+    <string name="onboarding_subtitle">MOMENTA uses a hybrid identity. Your email remains private.</string>
+    <string name="onboarding_display_name">Display Name</string>
+    <string name="onboarding_pseudonym">Pseudonym (optional handle)</string>
+    <string name="onboarding_bio">Short editorial bio</string>
+    <string name="onboarding_language">Preferred language</string>
+    <string name="onboarding_interests">Choose interests that guide Pulse</string>
+    <string name="onboarding_complete_cta">Enter MOMENTA</string>
+
+    <!-- Pulse -->
+    <string name="pulse_channel_for_you">For You</string>
+    <string name="pulse_channel_interests">Around Interests</string>
+    <string name="pulse_channel_unexpected">Unexpected</string>
+    <string name="pulse_empty_title">A quiet horizon</string>
+    <string name="pulse_empty_subtitle">Start the first living Moment or invite connections to shape this space.</string>
+    <string name="pulse_why_prefix">Why this appears:</string>
+
+    <!-- Explore -->
+    <string name="explore_search_hint">Search moments, purposes, or tags</string>
+    <string name="explore_all_types">All Types</string>
+
+    <!-- Moment Vocabulary -->
+    <string name="action_resonate">Resonated</string>
+    <string name="action_resonate_verb">Resonate</string>
+    <string name="action_join">Join</string>
+    <string name="action_joined">Joined</string>
+    <string name="action_contribute">Contribute</string>
+    <string name="action_remix">Ripple</string>
+    <string name="action_save">Save</string>
+    <string name="action_saved">Saved</string>
+
+    <!-- Archive & Consent -->
+    <string name="archive_title">Consent-Based Archive</string>
+    <string name="archive_approve">Approve Preservation</string>
+    <string name="archive_decline">Decline Preservation</string>
+    <string name="archive_pending">Awaiting consent</string>
+    <string name="archive_read_only">Read-only archive</string>
+
+    <!-- AI Assistance -->
+    <string name="ai_assist_label">Quiet Assistant</string>
+    <string name="ai_assist_disclaimer">Suggestions only — nothing is published or saved without your confirmation.</string>
+
+    <!-- Errors & Generic -->
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_save_changes">Save</string>
+    <string name="action_sign_out">Sign Out</string>
+</resources>

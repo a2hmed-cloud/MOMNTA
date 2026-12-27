@@ -1,0 +1,24 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.R
+import com.example.core.preferences.MomentaPreferences
+import com.google.firebase.firestore.FirebaseFirestore
+
+/**
+ * Manual typed dependency container (AppContainer pattern).
+ * Resolves the single named Firestore database ID from R.string.firestore_database_id.
+ */
+class MomentaContainer(context: Context) {
+    private val appContext = context.applicationContext
+
+    val firestore: FirebaseFirestore by lazy {
+        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+    }
+
+    val preferences: MomentaPreferences by lazy { MomentaPreferences(appContext) }
+    val profileRepository: ProfileRepository by lazy { ProfileRepository(firestore) }
+    val momentRepository: MomentRepository by lazy { MomentRepository(firestore) }
+    val socialRepository: SocialRepository by lazy { SocialRepository(firestore) }
+    val assistant: MomentaAssistant by lazy { FirebaseMomentaAssistant() }
+}

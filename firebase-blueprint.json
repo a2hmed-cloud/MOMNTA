@@ -1,0 +1,299 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public hybrid identity profile without PII.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "pseudonym": { "type": "string" },
+        "bio": { "type": "string" },
+        "avatarUrl": { "type": "string" },
+        "language": { "type": "string", "enum": ["EN", "AR"] },
+        "interests": { "type": "array" },
+        "momentsCount": { "type": "integer" },
+        "contributionsCount": { "type": "integer" },
+        "remixesCount": { "type": "integer" },
+        "onboardingComplete": { "type": "boolean" },
+        "verified": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "displayName", "pseudonym", "language", "onboardingComplete", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only PII and privacy preferences.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "realName": { "type": "string" },
+        "activityVisibility": { "type": "string", "enum": ["PUBLIC", "CONNECTIONS", "PRIVATE"] },
+        "defaultArchiveConsent": { "type": "string", "enum": ["ASK_EVERY_TIME", "AUTO_DECLINE"] },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "activityVisibility", "defaultArchiveConsent", "createdAt", "updatedAt"]
+    },
+    "SavedMoment": {
+      "title": "SavedMoment",
+      "description": "User personal saved Moment reference.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "momentId": { "type": "string" },
+        "title": { "type": "string" },
+        "momentType": { "type": "string" },
+        "ownerDisplayName": { "type": "string" },
+        "savedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "momentId", "title", "momentType", "savedAt"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "User-scoped notification item.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "kind": { "type": "string", "enum": ["RESONATED", "JOINED", "CONTRIBUTED", "REMIXED", "CONNECTION_REQUEST", "ARCHIVE_CONSENT", "MESSAGE"] },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "targetId": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorId", "kind", "title", "read", "createdAt"]
+    },
+    "Moment": {
+      "title": "Moment",
+      "description": "Primary living interactive experience in MOMENTA.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "ownerDisplayName": { "type": "string" },
+        "ownerPseudonym": { "type": "string" },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "purpose": { "type": "string" },
+        "type": { "type": "string", "enum": ["EXPRESSION", "QUESTION", "CREATION", "DISCOVERY", "CHALLENGE", "GATHERING"] },
+        "visibility": { "type": "string", "enum": ["PUBLIC", "CONNECTIONS", "PRIVATE", "INVITE_ONLY"] },
+        "participation": { "type": "string", "enum": ["OPEN", "APPROVAL_REQUIRED", "VIEW_ONLY", "OWNER_AND_MODS"] },
+        "lifecycle": { "type": "string", "enum": ["CREATED", "ACTIVE", "EVOLVING", "CLOSING", "ARCHIVED"] },
+        "tags": { "type": "array" },
+        "coverKey": { "type": "string" },
+        "originMomentId": { "type": "string" },
+        "originTitle": { "type": "string" },
+        "originOwnerId": { "type": "string" },
+        "rippleGeneration": { "type": "integer" },
+        "participantUids": { "type": "array" },
+        "invitedUids": { "type": "array" },
+        "moderatorUids": { "type": "array" },
+        "resonatedCount": { "type": "integer" },
+        "contributionCount": { "type": "integer" },
+        "remixCount": { "type": "integer" },
+        "participantCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "ownerDisplayName", "title", "description", "type", "visibility", "participation", "lifecycle", "tags", "participantUids", "invitedUids", "moderatorUids", "rippleGeneration", "resonatedCount", "contributionCount", "remixCount", "participantCount", "createdAt", "updatedAt"]
+    },
+    "Contribution": {
+      "title": "Contribution",
+      "description": "Individual participant contribution with owner-controlled archive consent.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string" },
+        "momentOwnerId": { "type": "string" },
+        "authorId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorPseudonym": { "type": "string" },
+        "contentType": { "type": "string", "enum": ["TEXT", "STRUCTURED_ANSWER", "LINK", "IMAGE"] },
+        "body": { "type": "string" },
+        "linkUrl": { "type": "string" },
+        "imageUri": { "type": "string" },
+        "structuredPrompt": { "type": "string" },
+        "structuredAnswer": { "type": "string" },
+        "archiveConsent": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "momentOwnerId", "authorId", "authorName", "contentType", "body", "archiveConsent", "createdAt", "updatedAt"]
+    },
+    "MomentEvent": {
+      "title": "MomentEvent",
+      "description": "Chronological lifecycle event entry for a Moment.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string" },
+        "actorId": { "type": "string" },
+        "actorName": { "type": "string" },
+        "eventType": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "actorId", "eventType", "summary", "createdAt"]
+    },
+    "Resonance": {
+      "title": "Resonance",
+      "description": "Per-user meaningful resonance with a Moment.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "momentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "momentId", "createdAt"]
+    },
+    "ArchiveRequest": {
+      "title": "ArchiveRequest",
+      "description": "Individual contributor consent request for archiving.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string" },
+        "momentTitle": { "type": "string" },
+        "momentOwnerId": { "type": "string" },
+        "contributorId": { "type": "string" },
+        "contributorName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "DECLINED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "momentTitle", "momentOwnerId", "contributorId", "status", "createdAt", "updatedAt"]
+    },
+    "Connection": {
+      "title": "Connection",
+      "description": "Meaningful two-person connection request or edge.",
+      "type": "object",
+      "properties": {
+        "requesterId": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "targetId": { "type": "string" },
+        "targetName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED"] },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requesterId", "targetId", "memberUids", "status", "createdAt", "updatedAt"]
+    },
+    "Block": {
+      "title": "Block",
+      "description": "Directional user block record overriding connections.",
+      "type": "object",
+      "properties": {
+        "blockerId": { "type": "string" },
+        "blockedId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["blockerId", "blockedId", "createdAt"]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Safety report submitted by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "reporterId": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["MOMENT", "CONTRIBUTION", "USER", "MESSAGE"] },
+        "targetId": { "type": "string" },
+        "reason": { "type": "string" },
+        "status": { "type": "string", "enum": ["SUBMITTED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reporterId", "targetType", "targetId", "reason", "status", "createdAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "Direct messaging thread independent of Moment lifecycle.",
+      "type": "object",
+      "properties": {
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "array" },
+        "title": { "type": "string" },
+        "lastMessagePreview": { "type": "string" },
+        "originMomentId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberUids", "title", "createdAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message inside a Conversation with denormalized memberUids.",
+      "type": "object",
+      "properties": {
+        "conversationId": { "type": "string" },
+        "senderId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "body": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "readByUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["conversationId", "senderId", "senderName", "body", "memberUids", "readByUids", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Hybrid public user profiles without PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "UserPrivateInfo" },
+      "description": "Owner-only PII and privacy settings."
+    },
+    "/users/{userId}/saved/{momentId}": {
+      "schema": { "$ref": "SavedMoment" },
+      "description": "Owner-only saved Moments."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "AppNotification" },
+      "description": "User-scoped notifications."
+    },
+    "/moments/{momentId}": {
+      "schema": { "$ref": "Moment" },
+      "description": "Living Moments with Mixed Access and lifecycle state."
+    },
+    "/moments/{momentId}/contributions/{contributionId}": {
+      "schema": { "$ref": "Contribution" },
+      "description": "Contributions with individual archive consent."
+    },
+    "/moments/{momentId}/events/{eventId}": {
+      "schema": { "$ref": "MomentEvent" },
+      "description": "Chronological Moment event history."
+    },
+    "/moments/{momentId}/resonances/{userId}": {
+      "schema": { "$ref": "Resonance" },
+      "description": "Per-user Moment resonance marker."
+    },
+    "/moments/{momentId}/archiveRequests/{contributorId}": {
+      "schema": { "$ref": "ArchiveRequest" },
+      "description": "Individual contributor archive consent requests."
+    },
+    "/connections/{connectionId}": {
+      "schema": { "$ref": "Connection" },
+      "description": "Two-person connection requests and edges."
+    },
+    "/blocks/{blockId}": {
+      "schema": { "$ref": "Block" },
+      "description": "Directional user blocks."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "Report" },
+      "description": "Safety reports."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "Conversation" },
+      "description": "Lifecycle-independent direct conversations."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "Message" },
+      "description": "Messages with denormalized memberUids."
+    }
+  }
+}

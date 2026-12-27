@@ -1,0 +1,190 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.designsystem.EditorialChip
+import com.example.core.designsystem.EditorialEmptyState
+import com.example.core.designsystem.MomentCard
+import com.example.core.designsystem.MutedPurple
+import com.example.core.designsystem.NeutralAccent
+import com.example.core.designsystem.WarmBlack
+import com.example.core.designsystem.WarmBorder
+import com.example.core.designsystem.WarmElevatedSurface
+import com.example.core.designsystem.WarmIvory
+import com.example.core.designsystem.WarmSecondaryText
+import com.example.core.designsystem.momentTypeIcon
+import com.example.domain.model.Moment
+import com.example.domain.model.MomentType
+import com.example.domain.model.SavedMoment
+import com.example.ui.state.UiState
+
+@Composable
+fun ExploreScreen(
+    isArabic: Boolean,
+    query: String,
+    typeFilter: MomentType?,
+    momentsState: UiState<List<Moment>>,
+    savedMoments: List<SavedMoment>,
+    onQueryChange: (String) -> Unit,
+    onTypeFilterChange: (MomentType?) -> Unit,
+    onOpenMoment: (String) -> Unit,
+    onResonate: (Moment) -> Unit,
+    onRemix: (Moment) -> Unit,
+    onSave: (Moment) -> Unit
+) {
+    val savedIds = savedMoments.map { it.momentId }.toSet()
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(WarmBlack)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 640.dp)
+        ) {
+            Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
+                Text(
+                    text = if (isArabic) "استكشف" else "Explore",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = WarmIvory
+                )
+                Spacer(Modifier.height(14.dp))
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    placeholder = { Text(stringResource(R.string.explore_search_hint), color = WarmSecondaryText) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = NeutralAccent) },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { onQueryChange("") }) {
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = WarmSecondaryText)
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = NeutralAccent,
+                        unfocusedBorderColor = WarmBorder,
+                        focusedTextColor = WarmIvory,
+                        unfocusedTextColor = WarmIvory,
+                        focusedContainerColor = WarmElevatedSurface,
+                        unfocusedContainerColor = WarmElevatedSurface
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("explore_search_input")
+                )
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    EditorialChip(
+                        label = stringResource(R.string.explore_all_types),
+                        selected = typeFilter == null,
+                        accentColor = MutedPurple,
+                        onClick = { onTypeFilterChange(null) }
+                    )
+                }
+                items(MomentType.entries) { type ->
+                    EditorialChip(
+                        label = type.label(isArabic),
+                        selected = typeFilter == type,
+                        icon = momentTypeIcon(type),
+                        accentColor = NeutralAccent,
+                        onClick = { onTypeFilterChange(if (typeFilter == type) null else type) }
+                    )
+                }
+            }
+
+            when (momentsState) {
+                is UiState.Loading -> Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) { CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp) }
+
+                is UiState.Error -> EditorialEmptyState(
+                    icon = Icons.Outlined.Search,
+                    title = if (isArabic) "تعذّر التحميل" else "Could not load",
+                    subtitle = momentsState.message
+                )
+
+                is UiState.Success -> {
+                    val filtered = remember(momentsState.data, query, typeFilter) {
+                        val q = query.trim().lowercase()
+                        momentsState.data.filter { m ->
+                            val matchesType = typeFilter == null || m.momentTypeEnum == typeFilter
+                            val matchesQuery = q.isEmpty() ||
+                                m.title.lowercase().contains(q) ||
+                                m.description.lowercase().contains(q) ||
+                                m.purpose.lowercase().contains(q) ||
+                                m.tags.any { it.lowercase().contains(q) }
+                            matchesType && matchesQuery
+                        }
+                    }
+                    if (filtered.isEmpty()) {
+                        EditorialEmptyState(
+                            icon = Icons.Outlined.Search,
+                            title = if (isArabic) "لا توجد لحظات مطابقة" else "No matching Moments",
+                            subtitle = if (isArabic) "جرّب كلمة بحث مختلفة أو أزل عامل التصفية." else "Try another keyword or clear the type filter."
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            items(filtered, key = { it.id }) { moment ->
+                                MomentCard(
+                                    moment = moment,
+                                    isArabic = isArabic,
+                                    isSaved = moment.id in savedIds,
+                                    onOpen = { onOpenMoment(moment.id) },
+                                    onResonate = { onResonate(moment) },
+                                    onRemix = { onRemix(moment) },
+                                    onSave = { onSave(moment) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

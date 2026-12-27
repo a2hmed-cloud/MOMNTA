@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MOMENTA</string>
+    <string name="brand_slogan">كل لحظة تصبح شيئاً أكثر.</string>
+    <string name="brand_identity">الشبكة الاجتماعية للحظات الحية.</string>
+
+    <!-- Navigation -->
+    <string name="nav_pulse">النبض</string>
+    <string name="nav_explore">استكشف</string>
+    <string name="nav_create">إنشاء</string>
+    <string name="nav_connections">الروابط</string>
+    <string name="nav_profile">الملف</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome_title">ادخل إلى اللحظات الحية.</string>
+    <string name="auth_welcome_subtitle">اصنع تجارب مشتركة تتطور بالمشاركة الإنسانية، وتولّد لحظات جديدة عبر الأثر المتتابع، وتحترم موافقة كل مشارك.</string>
+    <string name="auth_sign_in_google">المتابعة باستخدام Google</string>
+    <string name="auth_signing_in">جارٍ تسجيل الدخول…</string>
+    <string name="auth_privacy_note">تبقى بيانات حسابك الحقيقية خاصة افتراضياً. أنت تختار هويتك الظاهرة.</string>
+    <string name="auth_pillar_participate">شارك، لا تكتفِ بالتصفح</string>
+    <string name="auth_pillar_ripple">تفرّع إلى لحظات جديدة</string>
+    <string name="auth_pillar_consent">أرشفة قائمة على الموافقة</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">شكّل حضورك</string>
+    <string name="onboarding_subtitle">تعتمد MOMENTA هوية هجينة. يبقى بريدك الإلكتروني خاصاً.</string>
+    <string name="onboarding_display_name">الاسم الظاهر</string>
+    <string name="onboarding_pseudonym">الاسم المستعار (اختياري)</string>
+    <string name="onboarding_bio">نبذة تحريرية قصيرة</string>
+    <string name="onboarding_language">اللغة المفضلة</string>
+    <string name="onboarding_interests">اختر اهتماماتك لتوجيه النبض</string>
+    <string name="onboarding_complete_cta">دخول MOMENTA</string>
+
+    <!-- Pulse -->
+    <string name="pulse_channel_for_you">لك</string>
+    <string name="pulse_channel_interests">حول اهتماماتك</string>
+    <string name="pulse_channel_unexpected">غير متوقع</string>
+    <string name="pulse_empty_title">أفق هادئ</string>
+    <string name="pulse_empty_subtitle">ابدأ أول لحظة حية أو ادعُ روابطك للمساهمة في تشكيل هذا المكان.</string>
+    <string name="pulse_why_prefix">سبب الظهور:</string>
+
+    <!-- Explore -->
+    <string name="explore_search_hint">ابحث عن اللحظات أو الغايات أو الوسوم</string>
+    <string name="explore_all_types">جميع الأنواع</string>
+
+    <!-- Moment Vocabulary -->
+    <string name="action_resonate">لامستني</string>
+    <string name="action_resonate_verb">تجاوب</string>
+    <string name="action_join">انضمام</string>
+    <string name="action_joined">منضم</string>
+    <string name="action_contribute">مساهمة</string>
+    <string name="action_remix">أثر متتابع</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_saved">محفوظة</string>
+
+    <!-- Archive & Consent -->
+    <string name="archive_title">الأرشيف القائم على الموافقة</string>
+    <string name="archive_approve">موافقة على الحفظ</string>
+    <string name="archive_decline">رفض الحفظ</string>
+    <string name="archive_pending">بانتظار الموافقة</string>
+    <string name="archive_read_only">أرشيف للقراءة فقط</string>
+
+    <!-- AI Assistance -->
+    <string name="ai_assist_label">المساعد الهادئ</string>
+    <string name="ai_assist_disclaimer">اقتراحات فقط — لا يُنشر أو يُحفظ أي شيء دون تأكيدك.</string>
+
+    <!-- Errors & Generic -->
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_save_changes">حفظ</string>
+    <string name="action_sign_out">تسجيل الخروج</string>
+</resources>

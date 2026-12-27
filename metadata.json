@@ -1,0 +1,6 @@
+{
+  "name": "MOMENTA",
+  "description": "The Social Network of Living Moments. Every Moment Becomes Something More.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
