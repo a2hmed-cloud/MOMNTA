@@ -27,6 +27,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -95,6 +98,8 @@ fun MomentDetailScreen(
     momentState: UiState<Moment?>,
     contributions: List<Contribution>,
     events: List<MomentEvent>,
+    rippleBranches: List<Moment> = emptyList(),
+    uploadProgress: Float? = null,
     isResonated: Boolean,
     archiveRequests: List<ArchiveRequest>,
     archiveSummaryState: UiState<String>?,
@@ -104,6 +109,9 @@ fun MomentDetailScreen(
     onRemix: (Moment) -> Unit,
     onOpenOrigin: (String) -> Unit,
     onAddContribution: (ContributionContentType, String, String, String, String, String) -> Unit,
+    onEditMoment: (String, String, String, com.example.domain.model.MomentVisibility, ParticipationPermission, List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    onEditContribution: (Contribution, String, String, String) -> Unit = { _, _, _, _ -> },
+    onDeleteContribution: (Contribution) -> Unit = {},
     onInitiateClosing: () -> Unit,
     onRespondConsent: (ArchiveConsentState) -> Unit,
     onFinalizeArchive: () -> Unit,
@@ -112,6 +120,8 @@ fun MomentDetailScreen(
 ) {
     val context = LocalContext.current
     var showComposer by remember { mutableStateOf(false) }
+    var showEditMomentDialog by remember { mutableStateOf(false) }
+    var editingContribution by remember { mutableStateOf<Contribution?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("") }
 
@@ -139,6 +149,14 @@ fun MomentDetailScreen(
                 }
                 Row {
                     if (moment != null) {
+                        if (moment.ownerId == currentUserId && moment.lifecycleEnum != MomentLifecycle.ARCHIVED) {
+                            IconButton(
+                                onClick = { showEditMomentDialog = true },
+                                modifier = Modifier.testTag("detail_edit_moment_btn")
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit Moment", tint = WarmIvory)
+                            }
+                        }
                         IconButton(onClick = {
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
@@ -466,6 +484,24 @@ fun MomentDetailScreen(
                                 }
                             }
 
+                            if (uploadProgress != null) {
+                                item {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = if (isArabic) "جارٍ رفع الصورة..." else "Uploading media…",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NeutralAccent
+                                        )
+                                        LinearProgressIndicator(
+                                            progress = { uploadProgress },
+                                            color = MutedPurple,
+                                            trackColor = WarmBorder,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                }
+                            }
+
                             if (visibleContributions.isEmpty()) {
                                 item {
                                     Text(
@@ -480,7 +516,24 @@ fun MomentDetailScreen(
                                 }
                             } else {
                                 items(visibleContributions, key = { it.id }) { contrib ->
-                                    ContributionCard(contrib = contrib, isArabic = isArabic)
+                                    val canModify = contrib.authorId == currentUserId && !isArchived && !isClosing
+                                    ContributionCard(
+                                        contrib = contrib,
+                                        isArabic = isArabic,
+                                        canModify = canModify,
+                                        onEdit = { editingContribution = contrib },
+                                        onDelete = { onDeleteContribution(contrib) }
+                                    )
+                                }
+                            }
+
+                            if (rippleBranches.isNotEmpty()) {
+                                item {
+                                    RippleBranchesSection(
+                                        branches = rippleBranches,
+                                        isArabic = isArabic,
+                                        onOpenBranch = onOpenOrigin
+                                    )
                                 }
                             }
 
@@ -520,6 +573,24 @@ fun MomentDetailScreen(
                 }
             }
         }
+    }
+
+    if (showEditMomentDialog && (momentState as? UiState.Success)?.data != null) {
+        EditMomentDialog(
+            moment = (momentState as UiState.Success).data!!,
+            isArabic = isArabic,
+            onDismiss = { showEditMomentDialog = false },
+            onSave = onEditMoment
+        )
+    }
+
+    editingContribution?.let { target ->
+        EditContributionDialog(
+            contribution = target,
+            isArabic = isArabic,
+            onDismiss = { editingContribution = null },
+            onSave = { body, link, answer -> onEditContribution(target, body, link, answer) }
+        )
     }
 
     if (showReportDialog && (momentState as? UiState.Success)?.data != null) {
@@ -665,7 +736,13 @@ private fun ContributionComposer(
 }
 
 @Composable
-private fun ContributionCard(contrib: Contribution, isArabic: Boolean) {
+private fun ContributionCard(
+    contrib: Contribution,
+    isArabic: Boolean,
+    canModify: Boolean = false,
+    onEdit: () -> Unit = {},
+    onDelete: () -> Unit = {}
+) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = WarmSurface,
@@ -686,11 +763,27 @@ private fun ContributionCard(contrib: Contribution, isArabic: Boolean) {
                     style = MaterialTheme.typography.labelLarge,
                     color = WarmIvory
                 )
-                Text(
-                    text = formatRelativeMomentTime(contrib.createdAt?.toDate()?.time ?: 0L, isArabic),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = WarmSecondaryText
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = formatRelativeMomentTime(contrib.createdAt?.toDate()?.time ?: 0L, isArabic),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = WarmSecondaryText
+                    )
+                    if (canModify) {
+                        IconButton(
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_contribution_btn")
+                        ) {
+                            Icon(Icons.Outlined.Edit, contentDescription = "Edit contribution", tint = WarmSecondaryText, modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(
+                            onClick = onDelete,
+                            modifier = Modifier.testTag("delete_contribution_btn")
+                        ) {
+                            Icon(Icons.Outlined.Delete, contentDescription = "Delete contribution", tint = WarmDanger, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
             if (contrib.imageUri.isNotBlank()) {
                 EditorialCoverImage(

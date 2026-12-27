@@ -1,0 +1,308 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Hub
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.core.designsystem.EditorialChip
+import com.example.core.designsystem.MutedPurple
+import com.example.core.designsystem.NeutralAccent
+import com.example.core.designsystem.WarmBorder
+import com.example.core.designsystem.WarmElevatedSurface
+import com.example.core.designsystem.WarmIvory
+import com.example.core.designsystem.WarmSecondaryText
+import com.example.core.designsystem.WarmSurface
+import com.example.domain.model.Contribution
+import com.example.domain.model.Moment
+import com.example.domain.model.MomentVisibility
+import com.example.domain.model.ParticipationPermission
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun EditMomentDialog(
+    moment: Moment,
+    isArabic: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, MomentVisibility, ParticipationPermission, List<String>) -> Unit
+) {
+    var title by remember(moment.id) { mutableStateOf(moment.title) }
+    var description by remember(moment.id) { mutableStateOf(moment.description) }
+    var purpose by remember(moment.id) { mutableStateOf(moment.purpose) }
+    var tagsInput by remember(moment.id) { mutableStateOf(moment.tags.joinToString(", ")) }
+    var visibility by remember(moment.id) { mutableStateOf(moment.visibilityEnum) }
+    var participation by remember(moment.id) { mutableStateOf(moment.participationEnum) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = NeutralAccent,
+        unfocusedBorderColor = WarmBorder,
+        focusedTextColor = WarmIvory,
+        unfocusedTextColor = WarmIvory,
+        focusedContainerColor = WarmElevatedSurface,
+        unfocusedContainerColor = WarmElevatedSurface
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WarmSurface,
+        title = {
+            Text(
+                text = if (isArabic) "تعديل اللحظة" else "Edit Moment",
+                color = WarmIvory
+            )
+        },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it.take(120) },
+                    label = { Text(if (isArabic) "العنوان" else "Title") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_moment_title_input")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it.take(1500) },
+                    label = { Text(if (isArabic) "الوصف" else "Description") },
+                    minLines = 3,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth().testTag("edit_moment_desc_input")
+                )
+                OutlinedTextField(
+                    value = purpose,
+                    onValueChange = { purpose = it.take(280) },
+                    label = { Text(if (isArabic) "الغاية" else "Purpose") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = tagsInput,
+                    onValueChange = { tagsInput = it.take(140) },
+                    label = { Text(if (isArabic) "الوسوم" else "Tags (comma-separated)") },
+                    singleLine = true,
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = if (isArabic) "من يمكنه المشاهدة" else "Who can view",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NeutralAccent
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    MomentVisibility.entries.forEach { vis ->
+                        EditorialChip(
+                            label = vis.label(isArabic),
+                            selected = visibility == vis,
+                            accentColor = MutedPurple,
+                            onClick = { visibility = vis }
+                        )
+                    }
+                }
+                Text(
+                    text = if (isArabic) "من يمكنه المشاركة" else "Who can participate",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NeutralAccent
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ParticipationPermission.entries.forEach { perm ->
+                        EditorialChip(
+                            label = perm.label(isArabic),
+                            selected = participation == perm,
+                            accentColor = MutedPurple,
+                            onClick = { participation = perm }
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = title.trim().length >= 2 && description.trim().isNotEmpty(),
+                onClick = {
+                    val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
+                    onSave(title, description, purpose, visibility, participation, tags)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("edit_moment_save_btn")
+            ) {
+                Text(stringResource(R.string.action_save_changes), color = WarmIvory)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel), color = WarmSecondaryText)
+            }
+        }
+    )
+}
+
+@Composable
+fun EditContributionDialog(
+    contribution: Contribution,
+    isArabic: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (body: String, linkUrl: String, structuredAnswer: String) -> Unit
+) {
+    var body by remember(contribution.id) { mutableStateOf(contribution.body) }
+    var linkUrl by remember(contribution.id) { mutableStateOf(contribution.linkUrl) }
+    var structuredAnswer by remember(contribution.id) { mutableStateOf(contribution.structuredAnswer) }
+
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = NeutralAccent,
+        unfocusedBorderColor = WarmBorder,
+        focusedTextColor = WarmIvory,
+        unfocusedTextColor = WarmIvory,
+        focusedContainerColor = WarmElevatedSurface,
+        unfocusedContainerColor = WarmElevatedSurface
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = WarmSurface,
+        title = {
+            Text(if (isArabic) "تعديل المساهمة" else "Edit Contribution", color = WarmIvory)
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (contribution.structuredPrompt.isNotBlank() || contribution.structuredAnswer.isNotBlank()) {
+                    OutlinedTextField(
+                        value = structuredAnswer,
+                        onValueChange = { structuredAnswer = it.take(1000) },
+                        label = { Text(contribution.structuredPrompt.ifBlank { if (isArabic) "الإجابة" else "Answer" }) },
+                        minLines = 2,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = body,
+                        onValueChange = { body = it.take(2000) },
+                        label = { Text(if (isArabic) "المحتوى" else "Content") },
+                        minLines = 3,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth().testTag("edit_contribution_body_input")
+                    )
+                }
+                if (contribution.linkUrl.isNotBlank()) {
+                    OutlinedTextField(
+                        value = linkUrl,
+                        onValueChange = { linkUrl = it.take(500) },
+                        label = { Text("https://…") },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = body.trim().isNotEmpty() || structuredAnswer.trim().isNotEmpty(),
+                onClick = {
+                    onSave(body, linkUrl, structuredAnswer)
+                    onDismiss()
+                },
+                modifier = Modifier.testTag("edit_contribution_save_btn")
+            ) {
+                Text(stringResource(R.string.action_save_changes), color = WarmIvory)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.action_cancel), color = WarmSecondaryText)
+            }
+        }
+    )
+}
+
+@Composable
+fun RippleBranchesSection(
+    branches: List<Moment>,
+    isArabic: Boolean,
+    onOpenBranch: (String) -> Unit
+) {
+    if (branches.isEmpty()) return
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        HorizontalDivider(color = WarmBorder)
+        Spacer(Modifier.height(2.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(18.dp))
+            Text(
+                text = if (isArabic) "الآثار المتتابعة (${branches.size})" else "Ripple Branches (${branches.size})",
+                style = MaterialTheme.typography.titleLarge,
+                color = WarmIvory
+            )
+        }
+        branches.forEach { branch ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = WarmSurface,
+                border = BorderStroke(1.dp, MutedPurple.copy(alpha = 0.35f)),
+                onClick = { onOpenBranch(branch.id) },
+                modifier = Modifier.fillMaxWidth().testTag("ripple_branch_card")
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Text(
+                        text = if (isArabic) "الجيل ${branch.rippleGeneration} · ${branch.ownerDisplayName}" else "Gen ${branch.rippleGeneration} · ${branch.ownerDisplayName}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedPurple
+                    )
+                    Text(
+                        text = branch.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = WarmIvory
+                    )
+                    if (branch.purpose.isNotBlank()) {
+                        Text(
+                            text = branch.purpose,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = WarmSecondaryText
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,24 +1,57 @@
-# MOMENTA — Implementation Tracker (`TASKS.md`)
+# MOMENTA — Roadmap & Task Tracker
 
-## Completed & Verified
-- [x] Firebase backend provisioned (`firestore`, `ai_logic`, `app_check`, Google Sign-In)
-- [x] Project identity updated (`com.aistudio.momenta.lvngmt`, `MOMENTA`)
-- [x] Brand assets & custom adaptive launcher icon (`ic_momenta_symbol`, Warm Editorial photography, density PNG/round fallbacks)
-- [x] Bundled Latin (`Playfair Display`, `Plus Jakarta Sans`) and Arabic (`Amiri`, `Cairo`) fonts with full RTL/LTR switching
-- [x] Phase 0 documentation (`docs/*.md`: Vision, PRD, Brand, Design System, Architecture, Data Model, Security, Roadmap, Testing)
-- [x] `firebase-blueprint.json`, `firebase.json` (single named database), and hardened `firestore.rules`
-- [x] Security rules verified against local Firestore emulator (`firestore.test.js`: 7/7 passed) and deployed live via `DeployRules`
-- [x] Warm Editorial Compose Design System & adaptive `NavigationBar` / `NavigationRail` shell
-- [x] AuthWelcome (Google Sign-In via Credential Manager), Hybrid Identity Onboarding, Pulse (3 explainable channels), Explore, Create Moment & Ripple/Remix, Moment Detail, Contribution Composer (Text, Structured Answer, Link, Photo Picker), Consent-Based Archiving workflow, Connections/Requests/Blocking/Reporting, Lifecycle-independent Messaging, Notifications, Profile, Settings & Privacy
-- [x] Provider-independent optional AI Assistant (`MomentaAssistant`) wired via Firebase AI Logic (`gemini-4-hydrogen` LOW / `gemini-3.5-flash-lite` MINIMAL) with App Check
-- [x] Debug build succeeded (`compile_applet`) and JVM unit tests passed (`:app:testDebugUnitTest`)
+Aligned strictly to the approved MOMENTA development roadmap (`Phase 0 -> Phase 6`).  
+Statuses distinguish **Done & Verified**, **Implemented (External Deploy/Test Pending)**, **Blocked**, and **Planned**.
 
-## Pending External / Manual Firebase Console Configuration
-- **Firebase Storage:** Configure a Storage bucket in the Firebase Console to upload Photo Picker media across devices (currently Photo Picker attaches local URI references cleanly).
-- **Cloud Functions for Firebase:** Deploy trusted multi-document workflows (server-side archive finalization, push notification fan-out, invite lookup).
-- **Firebase Cloud Messaging (FCM):** Enable push delivery and register device tokens.
-- **Email/Password Authentication:** Optional console toggle — Google Sign-In via Credential Manager is currently active.
+## Phase 0 — Foundation
+- [x] Product Vision, PRD, Brand Guidelines, Design System docs
+- [x] Warm Editorial Compose tokens & bilingual fonts (`Playfair Display`, `Plus Jakarta Sans`, `Amiri`, `Cairo`)
+- [x] Approved interconnected violet/cyan brand symbol & custom adaptive launcher icon
+- [x] Firebase project provisioned (`gen-lang-client-0450423666`) & named Firestore DB wired
+- [x] Default-deny `firestore.rules` + `firebase-blueprint.json`
+- [x] Technical Audit (`docs/TECHNICAL_AUDIT.md`) & Security Model (`docs/SECURITY_MODEL.md`)
 
-## Known Limitations / Architectural Notes
-- **DI Strategy:** Manual typed `MomentaContainer` (AppContainer) + `viewModel(key = uid, factory = ...)` is used instead of Hilt annotation processing to preserve clean multi-account listener scoping on AGP 9.1.1 / Kotlin 2.4.21.
-- **Offline / Quota:** Firestore operations use `ServerTimestampBehavior.ESTIMATE`, structured `handleFirestoreError`, and `Result<T>` mutation handling so errors surface cleanly in UI state.
+## Phase 1 — Core Platform
+- [x] Google Sign-In via Jetpack `CredentialManager` & `key(uid)` session lifecycle
+- [x] Hybrid Identity onboarding & PII split (`/users/{uid}` + `/users/{uid}/private/info`)
+- [x] Living Moments engine (6 types, Mixed Access, lifecycle, create, detail, edit)
+- [x] Contributions (text, structured answer, link, image picker, author-only edit & delete)
+- [~] Firebase Storage media uploads (`MediaStorageRepository.kt` + `storage.rules` implemented; bucket provisioning & deployment pending)
+- [!] Email/Password auth & password recovery (BLOCKED — disabled in AI Studio backend; requires manual Console toggle)
+
+## Phase 2 — Social Mechanics
+- [x] Connections (canonical edge IDs, request/accept/remove)
+- [x] Resonated (`toggleResonanceAuto` fix), Joined (append-only rule), Saved Moments
+- [x] Ripple / Remix (origin attribution, multi-generation lineage, downstream `RippleBranchesSection`)
+- [x] Lifecycle-independent Conversations & Messages (`memberUids` isolation)
+
+## Phase 3 — Discovery
+- [x] Pulse with 3 channels (`For You`, `Around Interests`, `Unexpected`)
+- [x] Explainable ranking & diversity pass (`PulseRankingEngine`)
+- [x] Explore search & Moment-type filtering respecting visibility & blocks
+- [!] Composite Firestore indexes for production scale (documented in `docs/FIREBASE_SETUP.md`)
+
+## Phase 4 — Trust and Archive
+- [x] 5-stage Lifecycle (`CREATED -> ACTIVE -> EVOLVING -> CLOSING -> ARCHIVED`)
+- [x] Individual contributor archive consent lock (enforced in `firestore.rules` & tested in emulator)
+- [x] Bidirectional blocking enforced on Moments, connections, DMs, and notifications
+- [x] Confidential safety reports (`/reports`)
+- [~] Trusted Cloud Functions archive snapshot (`functions/src/index.ts` implemented; deploy pending Blaze plan)
+- [ ] Admin moderation review tool for `/reports`
+
+## Phase 5 — Intelligence and Polish
+- [~] Quiet user-initiated AI assistance (`Firebase.ai` metadata suggestions & approved-only archive summary; live integration not CI-tested)
+- [~] Firebase Cloud Messaging (`MomentaMessagingService.kt`, privacy-safe previews, API 33+ runtime permission; live push test requires device + deployed Function)
+- [x] Arabic RTL / English LTR switching with DataStore persistence
+- [x] Accessibility (`48.dp` targets, content descriptions, `testTag` hooks)
+- [ ] Performance profiling & Compose baseline profiles
+
+## Phase 6 — Production Readiness
+- [x] Expanded Firestore Rules emulator suite (`12/12` passing)
+- [x] JVM unit tests (`PulseRankingEngineTest`, `MomentaCoreDomainTest`)
+- [x] GitHub Actions debug APK & optional release workflow (`.github/workflows/android-build.yml`)
+- [x] Audit, Build, Firebase, and GitHub Actions documentation
+- [ ] Push to `https://github.com/a2hmed-cloud/MOMNTA` & configure `GOOGLE_SERVICES_JSON_BASE64` secret
+- [ ] Storage Rules emulator tests & Cloud Functions unit tests
+- [ ] Live Storage bucket & Cloud Functions deployment
+- [ ] Physical device verification (FCM, Google Sign-In, Storage upload, Arabic RTL)

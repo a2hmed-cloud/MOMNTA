@@ -1,5 +1,6 @@
 package com.example.ui.state
 
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,8 @@ import com.example.domain.model.Contribution
 import com.example.domain.model.ContributionContentType
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentEvent
+import com.example.domain.model.MomentVisibility
+import com.example.domain.model.ParticipationPermission
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -38,6 +41,9 @@ class MomentDetailViewModel(
     private val _archiveSummaryState = MutableStateFlow<UiState<String>?>(null)
     val archiveSummaryState: StateFlow<UiState<String>?> = _archiveSummaryState.asStateFlow()
 
+    private val _uploadProgress = MutableStateFlow<Float?>(null)
+    val uploadProgress: StateFlow<Float?> = _uploadProgress.asStateFlow()
+
     val momentState: StateFlow<UiState<Moment?>> = container.momentRepository
         .observeMoment(momentId)
         .map<Moment?, UiState<Moment?>> { UiState.Success(it) }
@@ -57,6 +63,14 @@ class MomentDetailViewModel(
 
     val events: StateFlow<List<MomentEvent>> = container.momentRepository
         .observeEvents(momentId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val rippleBranches: StateFlow<List<Moment>> = container.momentRepository
+        .observeRippleBranches(momentId)
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
@@ -118,6 +132,24 @@ class MomentDetailViewModel(
     ) {
         val moment = (momentState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
+            val resolvedImageUri = if (imageUri.startsWith("content://")) {
+                _uploadProgress.value = 0f
+                val upload = container.mediaStorageRepository.uploadContributionImage(
+                    momentId = moment.id,
+                    localUri = Uri.parse(imageUri),
+                    onProgress = { _uploadProgress.value = it }
+                )
+                _uploadProgress.value = null
+                val uploaded = upload.getOrElse { err ->
+                    _feedback.value = err.localizedMessage
+                        ?: "Image upload unavailable. Enable Firebase Storage to attach images."
+                    return@launch
+                }
+                uploaded.downloadUrl
+            } else {
+                imageUri
+            }
+
             container.momentRepository.addContribution(
                 moment = moment,
                 authorName = authorName,
@@ -125,7 +157,7 @@ class MomentDetailViewModel(
                 contentType = contentType,
                 body = body,
                 linkUrl = linkUrl,
-                imageUri = imageUri,
+                imageUri = resolvedImageUri,
                 structuredPrompt = structuredPrompt,
                 structuredAnswer = structuredAnswer
             ).onSuccess {
@@ -134,6 +166,63 @@ class MomentDetailViewModel(
             }.onFailure {
                 _feedback.value = it.localizedMessage ?: "Permission denied or unable to contribute."
             }
+        }
+    }
+
+    fun updateMoment(
+        title: String,
+        description: String,
+        purpose: String,
+        visibility: MomentVisibility,
+        participation: ParticipationPermission,
+        tags: List<String>
+    ) {
+        val moment = (momentState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            container.momentRepository.updateMoment(
+                moment = moment,
+                title = title,
+                description = description,
+                purpose = purpose,
+                visibility = visibility,
+                participation = participation,
+                tags = tags
+            ).onSuccess {
+                _feedback.value = "Moment updated"
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Could not update Moment."
+            }
+        }
+    }
+
+    fun editContribution(
+        contribution: Contribution,
+        body: String,
+        linkUrl: String,
+        structuredAnswer: String
+    ) {
+        val moment = (momentState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            container.momentRepository.updateContribution(
+                moment = moment,
+                contribution = contribution,
+                body = body,
+                linkUrl = linkUrl,
+                structuredAnswer = structuredAnswer
+            ).onSuccess {
+                _feedback.value = "Contribution updated"
+            }.onFailure {
+                _feedback.value = it.localizedMessage ?: "Could not update contribution."
+            }
+        }
+    }
+
+    fun deleteContribution(contribution: Contribution) {
+        val moment = (momentState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            container.momentRepository.deleteContribution(moment, contribution)
+                .onSuccess { _feedback.value = "Contribution removed" }
+                .onFailure { _feedback.value = it.localizedMessage ?: "Could not delete contribution." }
         }
     }
 

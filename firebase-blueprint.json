@@ -236,6 +236,33 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["conversationId", "senderId", "senderName", "body", "memberUids", "readByUids", "createdAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Owner-only Android FCM registration token metadata.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["ANDROID"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "token", "platform", "updatedAt"]
+    },
+    "ArchiveSnapshot": {
+      "title": "ArchiveSnapshot",
+      "description": "Immutable consolidated archive record written solely by Cloud Functions Admin SDK.",
+      "type": "object",
+      "properties": {
+        "momentId": { "type": "string" },
+        "momentTitle": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "approvedCount": { "type": "integer" },
+        "excludedCount": { "type": "integer" },
+        "approvedContributionIds": { "type": "array" },
+        "finalizedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["momentId", "ownerId", "approvedCount", "excludedCount", "finalizedAt"]
     }
   },
   "firestore": {
@@ -290,6 +317,14 @@
     "/conversations/{conversationId}": {
       "schema": { "$ref": "Conversation" },
       "description": "Lifecycle-independent direct conversations."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "FcmToken" },
+      "description": "Owner-only Android FCM device tokens."
+    },
+    "/moments/{momentId}/archiveSnapshot/{docId}": {
+      "schema": { "$ref": "ArchiveSnapshot" },
+      "description": "Immutable consolidated archive snapshot written only by Cloud Functions."
     },
     "/conversations/{conversationId}/messages/{messageId}": {
       "schema": { "$ref": "Message" },

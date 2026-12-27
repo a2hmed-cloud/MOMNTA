@@ -242,6 +242,18 @@ class MomentaViewModel(
         val displayName = prof?.displayName?.ifBlank { "Member" } ?: "Member"
         val pseudonym = prof?.pseudonym.orEmpty()
         viewModelScope.launch {
+            val resolvedCover = if (coverKey.startsWith("content://")) {
+                val upload = container.mediaStorageRepository.uploadMomentCover(android.net.Uri.parse(coverKey))
+                val uploaded = upload.getOrElse { err ->
+                    _feedbackMessage.value = err.localizedMessage
+                        ?: "Cover upload unavailable. Choose an editorial preset or enable Firebase Storage."
+                    return@launch
+                }
+                uploaded.downloadUrl
+            } else {
+                coverKey
+            }
+
             val res = container.momentRepository.createMoment(
                 ownerDisplayName = displayName,
                 ownerPseudonym = pseudonym,
@@ -252,7 +264,7 @@ class MomentaViewModel(
                 visibility = visibility,
                 participation = participation,
                 tags = tags,
-                coverKey = coverKey,
+                coverKey = resolvedCover,
                 originMoment = originMoment
             )
             res.onSuccess { id ->
@@ -287,9 +299,10 @@ class MomentaViewModel(
 
     fun toggleResonate(moment: Moment) {
         viewModelScope.launch {
-            // Simple toggle uses false->true quick path; detailed view tracks exact live resonance doc
-            container.momentRepository.toggleResonance(moment, false)
-                .onSuccess { _feedbackMessage.value = "Resonated" }
+            container.momentRepository.toggleResonanceAuto(moment)
+                .onSuccess { resonated ->
+                    _feedbackMessage.value = if (resonated) "Resonated" else "Resonance removed"
+                }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not resonate right now." }
         }
     }

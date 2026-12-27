@@ -1,0 +1,66 @@
+rules_version = '2';
+
+// MOMENTA Firebase Storage Security Rules
+// Default-deny posture with strict MIME type, size limit (10 MB), and owner-scoped paths.
+// NOTE: Cross-service Firestore lookups (firestore.get) for private Moment media require
+// the default Firestore database or Cloud Functions signed-URL gating; because MOMENTA uses
+// a named Firestore database, private Moment assets should be proxied via Cloud Functions
+// or restricted to owner-scoped paths once Storage is provisioned in Firebase Console.
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // Global default-deny
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedImage() {
+      return request.resource != null &&
+             request.resource.contentType != null &&
+             request.resource.contentType.matches('^image/(jpeg|png|webp)$') &&
+             request.resource.size > 0 &&
+             request.resource.size <= 10 * 1024 * 1024;
+    }
+
+    function isValidFileName(fileName) {
+      return fileName.size() > 0 &&
+             fileName.size() <= 160 &&
+             fileName.matches('^[a-zA-Z0-9_\\-]+\\.(jpg|jpeg|png|webp)$');
+    }
+
+    // Moment media contributions: scoped by momentId and owner UID prefix
+    match /moments/{momentId}/media/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               isValidFileName(fileName) &&
+                               fileName.matches('^' + request.auth.uid + '_.*') &&
+                               isAllowedImage();
+      allow delete: if isSignedIn() &&
+                       fileName.matches('^' + request.auth.uid + '_.*');
+    }
+
+    // Moment covers uploaded by the creator: owner UID directory enforces isolation
+    match /users/{userId}/covers/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               isValidFileName(fileName) &&
+                               isAllowedImage();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Profile avatars: strictly owner-writable
+    match /users/{userId}/avatar/{fileName} {
+      allow read: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+                               request.auth.uid == userId &&
+                               isValidFileName(fileName) &&
+                               isAllowedImage();
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+    }
+  }
+}

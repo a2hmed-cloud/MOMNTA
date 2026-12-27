@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,9 +37,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.common.AppLanguage
 import com.example.core.designsystem.EditorialChip
@@ -69,6 +76,12 @@ fun SettingsScreen(
     var activityVis by remember(privateInfo?.activityVisibility) { mutableStateOf(privateInfo?.activityVisibility ?: "CONNECTIONS") }
     var defaultConsent by remember(privateInfo?.defaultArchiveConsent) { mutableStateOf(privateInfo?.defaultArchiveConsent ?: "ASK_EVERY_TIME") }
     var notifEnabled by remember(privateInfo?.notificationsEnabled) { mutableStateOf(privateInfo?.notificationsEnabled ?: true) }
+    val context = LocalContext.current
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifEnabled = granted
+    }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = NeutralAccent,
@@ -215,7 +228,18 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(if (isArabic) "الإشعارات" else "Notifications", style = MaterialTheme.typography.bodyMedium, color = WarmIvory)
-                        Switch(checked = notifEnabled, onCheckedChange = { notifEnabled = it })
+                        Switch(
+                            checked = notifEnabled,
+                            onCheckedChange = { enable ->
+                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                                ) {
+                                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notifEnabled = enable
+                                }
+                            }
+                        )
                     }
                     EditorialSecondaryButton(
                         text = if (isArabic) "حفظ تفضيلات الخصوصية" else "Save Privacy Preferences",

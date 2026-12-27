@@ -19,6 +19,10 @@ function pastDate(msAgo = 5000) {
   return new Date(Date.now() - msAgo);
 }
 
+function edgeId(a, b) {
+  return a < b ? `${a}_${b}` : `${b}_${a}`;
+}
+
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
   testEnv = await initializeTestEnvironment({
@@ -101,6 +105,30 @@ test("PII Split Collection: private info is strictly owner-only", async () => {
   );
 });
 
+test("FCM tokens are strictly owner-only and schema-validated", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("fcmTokens").doc("tok_hash_1").set({
+      userId: ALICE,
+      token: "fcm_sample_token_value_1234567890",
+      platform: "ANDROID",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("users").doc(ALICE).collection("fcmTokens").doc("tok_hash_1").get());
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("fcmTokens").doc("tok_hijack").set({
+      userId: ALICE,
+      token: "fcm_evil_token_value_1234567890",
+      platform: "ANDROID",
+      updatedAt: ts,
+    })
+  );
+});
+
 test("Public hybrid profile blocks self-verification and extra ghost fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const ts = pastDate();
@@ -123,7 +151,6 @@ test("Public hybrid profile blocks self-verification and extra ghost fields", as
     })
   );
 
-  // Cannot self-verify
   await assertFails(
     aliceDb.collection("users").doc(ALICE).update({
       verified: true,
@@ -148,12 +175,111 @@ test("Mixed Access: private moments are invisible to non-owners and unfiltered l
   );
 });
 
-test("Individual Archive Consent Lock: owner CANNOT approve or decline contributor consent", async () => {
+test("CONNECTIONS visibility enforces real ACCEPTED connection edge", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE).firestore();
+  const ts = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_conn").set(
+      validMomentPayload(ALICE, { visibility: "CONNECTIONS", participation: "OPEN" })
+    )
+  );
+
+  // Neither Bob nor Charlie can view before connection
+  await assertFails(bobDb.collection("moments").doc("m_conn").get());
+  await assertFails(charlieDb.collection("moments").doc("m_conn").get());
+
+  // Non-canonical connection ID must fail
+  await assertFails(
+    aliceDb.collection("connections").doc("random_edge_id").set({
+      requesterId: ALICE,
+      targetId: BOB,
+      memberUids: [ALICE, BOB],
+      status: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Canonical PENDING connection MUST NOT grant access yet
+  const abEdge = edgeId(ALICE, BOB);
+  await assertSucceeds(
+    aliceDb.collection("connections").doc(abEdge).set({
+      requesterId: ALICE,
+      targetId: BOB,
+      memberUids: [ALICE, BOB].sort(),
+      status: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("moments").doc("m_conn").get());
+
+  // Only target (Bob) can accept connection
+  await assertFails(
+    aliceDb.collection("connections").doc(abEdge).update({ status: "ACCEPTED", updatedAt: pastDate(2000) })
+  );
+  await assertSucceeds(
+    bobDb.collection("connections").doc(abEdge).update({ status: "ACCEPTED", updatedAt: pastDate(2000) })
+  );
+
+  // Now Bob CAN view the CONNECTIONS Moment; Charlie STILL cannot
+  await assertSucceeds(bobDb.collection("moments").doc("m_conn").get());
+  await assertFails(charlieDb.collection("moments").doc("m_conn").get());
+});
+
+test("Bidirectional blocking denies moment access, connection requests, and DMs", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
   const ts = pastDate(8000);
 
-  await assertSucceeds(aliceDb.collection("moments").doc("m1").set(validMomentPayload(ALICE)));
+  await assertSucceeds(aliceDb.collection("moments").doc("m_pub").set(validMomentPayload(ALICE)));
+  await assertSucceeds(bobDb.collection("moments").doc("m_pub").get());
+
+  // Alice blocks Bob
+  await assertSucceeds(
+    aliceDb.collection("blocks").doc(`${ALICE}_${BOB}`).set({
+      blockerId: ALICE,
+      blockedId: BOB,
+      createdAt: ts,
+    })
+  );
+
+  // Bob can no longer view Alice's Moment, request connection, or start DM
+  await assertFails(bobDb.collection("moments").doc("m_pub").get());
+  await assertFails(
+    bobDb.collection("connections").doc(edgeId(ALICE, BOB)).set({
+      requesterId: BOB,
+      targetId: ALICE,
+      memberUids: [ALICE, BOB].sort(),
+      status: "PENDING",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("conversations").doc("dm_blocked").set({
+      memberUids: [ALICE, BOB].sort(),
+      title: "Blocked chat",
+      createdAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Individual Archive Consent Lock: owner & moderator CANNOT override contributor consent", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE).firestore();
+  const ts = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m1").set(
+      validMomentPayload(ALICE, { moderatorUids: [CHARLIE] })
+    )
+  );
 
   // Bob contributes
   await assertSucceeds(
@@ -191,9 +317,15 @@ test("Individual Archive Consent Lock: owner CANNOT approve or decline contribut
     })
   );
 
-  // CRITICAL: Alice (owner) MUST be denied overriding Bob's consent
+  // CRITICAL: Alice (owner) and Charlie (moderator) MUST be denied overriding Bob's consent
   await assertFails(
     aliceDb.collection("moments").doc("m1").collection("contributions").doc("c1").update({
+      archiveConsent: "APPROVED",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("moments").doc("m1").collection("contributions").doc("c1").update({
       archiveConsent: "APPROVED",
       updatedAt: pastDate(1000),
     })
@@ -218,13 +350,60 @@ test("Individual Archive Consent Lock: owner CANNOT approve or decline contribut
       updatedAt: pastDate(1000),
     })
   );
+
+  // archiveSnapshot is Cloud Functions Admin SDK ONLY
+  await assertFails(
+    aliceDb.collection("moments").doc("m1").collection("archiveSnapshot").doc("final").set({
+      approvedCount: 1,
+    })
+  );
 });
 
-test("Terminal ARCHIVED lock blocks new contributions and edits", async () => {
+test("VIEW_ONLY participation never grants contribution rights", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate(8000);
+
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_view").set(
+      validMomentPayload(ALICE, { visibility: "PUBLIC", participation: "VIEW_ONLY" })
+    )
+  );
+  await assertSucceeds(bobDb.collection("moments").doc("m_view").get());
+  await assertFails(
+    bobDb.collection("moments").doc("m_view").collection("contributions").doc("c_denied").set({
+      momentId: "m_view",
+      momentOwnerId: ALICE,
+      authorId: BOB,
+      authorName: "Bob",
+      contentType: "TEXT",
+      body: "Should be rejected",
+      archiveConsent: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Terminal ARCHIVED lock blocks new contributions, edits, and deletions", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate(6000);
 
   await assertSucceeds(aliceDb.collection("moments").doc("m_arch").set(validMomentPayload(ALICE)));
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_arch").collection("contributions").doc("c_existing").set({
+      momentId: "m_arch",
+      momentOwnerId: ALICE,
+      authorId: BOB,
+      authorName: "Bob",
+      contentType: "TEXT",
+      body: "Earlier note",
+      archiveConsent: "PENDING",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
   await assertSucceeds(
     aliceDb.collection("moments").doc("m_arch").update({
       lifecycle: "ARCHIVED",
@@ -232,15 +411,15 @@ test("Terminal ARCHIVED lock blocks new contributions and edits", async () => {
     })
   );
 
-  // Cannot edit archived moment
   await assertFails(
     aliceDb.collection("moments").doc("m_arch").update({
       title: "Tampered Title",
       updatedAt: pastDate(500),
     })
   );
-
-  // Cannot add contribution to archived moment
+  await assertFails(
+    bobDb.collection("moments").doc("m_arch").collection("contributions").doc("c_existing").delete()
+  );
   await assertFails(
     bobDb.collection("moments").doc("m_arch").collection("contributions").doc("c_late").set({
       momentId: "m_arch",
@@ -284,14 +463,63 @@ test("Connections & Conversations: isolated to memberUids and independent of mom
     })
   );
 
-  // Charlie cannot access conversation, direct message, or unfiltered list
   await assertFails(charlieDb.collection("conversations").doc("conv1").get());
   await assertFails(charlieDb.collection("conversations").doc("conv1").collection("messages").doc("msg1").get());
   await assertFails(charlieDb.collection("conversations").doc("conv1").collection("messages").get());
 
-  // Bob can query and read messages
   await assertSucceeds(
     bobDb.collection("conversations").doc("conv1").collection("messages")
       .where("memberUids", "array-contains", BOB).get()
   );
 });
+
+test("Moment updates: owner edit, append-only join, resonance, and remix counters succeed", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+
+  await assertSucceeds(aliceDb.collection("moments").doc("m_upd").set(validMomentPayload(ALICE)));
+
+  // Action 1: Owner edits title/description
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_upd").update({
+      title: "Updated Courtyard Notes",
+      description: "Edited context for clarity.",
+      updatedAt: pastDate(5000),
+    })
+  );
+
+  // Action 2: Bob self-joins OPEN Moment (append-only)
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_upd").update({
+      participantUids: [ALICE, BOB],
+      participantCount: 2,
+      updatedAt: pastDate(4000),
+    })
+  );
+
+  // Action 2 negative: Bob cannot remove Alice while joining
+  await assertFails(
+    bobDb.collection("moments").doc("m_upd").update({
+      participantUids: [BOB],
+      participantCount: 1,
+      updatedAt: pastDate(3500),
+    })
+  );
+
+  // Action 3: Resonance +1
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_upd").update({
+      resonatedCount: 1,
+      updatedAt: pastDate(3000),
+    })
+  );
+
+  // Action 6: Remix +1
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_upd").update({
+      remixCount: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+});
+

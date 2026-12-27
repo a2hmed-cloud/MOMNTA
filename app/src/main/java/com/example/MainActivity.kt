@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
                 onDispose { Firebase.auth.removeAuthStateListener(listener) }
             }
 
-            LaunchedEffect(Unit) {
+            LaunchedEffect(currentUser?.uid) {
                 if (currentUser == null) {
                     attemptAutoSignIn(
                         context = context,
@@ -74,6 +74,8 @@ class MainActivity : ComponentActivity() {
                         onUnauthenticated = {},
                         scope = scope
                     )
+                } else {
+                    com.example.core.firebase.FcmTokenManager.syncCurrentToken(context)
                 }
             }
 

@@ -40,6 +40,24 @@ service cloud.firestore {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
 
+    // Canonical connection document ID: lexicographically ordered "${a}_${b}"
+    function canonicalEdgeId(a, b) {
+      return a < b ? a + '_' + b : b + '_' + a;
+    }
+
+    function isConnected(a, b) {
+      return a != b &&
+             exists(/databases/$(database)/documents/connections/$(canonicalEdgeId(a, b))) &&
+             get(/databases/$(database)/documents/connections/$(canonicalEdgeId(a, b))).data.status == 'ACCEPTED';
+    }
+
+    function isNotBlocked(a, b) {
+      return a == b || (
+        !exists(/databases/$(database)/documents/blocks/$(a + '_' + b)) &&
+        !exists(/databases/$(database)/documents/blocks/$(b + '_' + a))
+      );
+    }
+
     function getMoment(momentId) {
       return get(/databases/$(database)/documents/moments/$(momentId)).data;
     }
@@ -74,6 +92,13 @@ service cloud.firestore {
              data.defaultArchiveConsent in ['ASK_EVERY_TIME', 'AUTO_DECLINE'] &&
              (!('notificationsEnabled' in data) || data.notificationsEnabled is bool) &&
              isValidServerTs(data.createdAt) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidFcmToken(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.token is string && data.token.size() >= 10 && data.token.size() <= 512 &&
+             data.platform == 'ANDROID' &&
              isValidServerTs(data.updatedAt);
     }
 
@@ -221,22 +246,36 @@ service cloud.firestore {
              isValidServerTs(data.createdAt);
     }
 
+    // Hardened Mixed Access visibility: verifies actual ACCEPTED connection edge for CONNECTIONS
+    // and enforces bidirectional block restrictions for non-owners.
     function canViewMomentData(m) {
       return isSignedIn() && (
-        m.visibility == 'PUBLIC' ||
-        m.ownerId == request.auth.uid ||
-        request.auth.uid in m.invitedUids ||
-        request.auth.uid in m.participantUids
+        m.ownerId == request.auth.uid || (
+          isNotBlocked(m.ownerId, request.auth.uid) && (
+            m.visibility == 'PUBLIC' ||
+            (m.visibility == 'CONNECTIONS' && isConnected(m.ownerId, request.auth.uid)) ||
+            (m.visibility == 'INVITE_ONLY' && (
+              request.auth.uid in m.invitedUids ||
+              request.auth.uid in m.participantUids ||
+              request.auth.uid in m.moderatorUids
+            )) ||
+            (m.visibility == 'PRIVATE' && request.auth.uid in m.moderatorUids)
+          )
+        )
       );
     }
 
+    // Participation is strictly decoupled from viewing.
     function canContributeToMoment(m) {
       return isSignedIn() &&
         m.lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING'] && (
-          m.ownerId == request.auth.uid ||
-          request.auth.uid in m.moderatorUids ||
-          (m.participation == 'OPEN' && canViewMomentData(m)) ||
-          (m.participation == 'APPROVAL_REQUIRED' && request.auth.uid in m.participantUids)
+          m.ownerId == request.auth.uid || (
+            isNotBlocked(m.ownerId, request.auth.uid) && (
+              request.auth.uid in m.moderatorUids ||
+              (m.participation == 'OPEN' && canViewMomentData(m)) ||
+              (m.participation == 'APPROVAL_REQUIRED' && request.auth.uid in m.participantUids)
+            )
+          )
         );
     }
 
@@ -281,6 +320,24 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(docId);
       }
 
+      // Owner-only FCM device registration tokens
+      match /fcmTokens/{tokenId} {
+        allow get, list: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidId(tokenId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'token', 'platform', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'token', 'platform', 'updatedAt']) &&
+                         isValidFcmToken(incoming());
+        allow update: if isOwner(userId) &&
+                         isValidId(tokenId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll(['userId', 'token', 'platform', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'token', 'platform', 'updatedAt']) &&
+                         isValidFcmToken(incoming());
+        allow delete: if isOwner(userId) && isValidId(tokenId);
+      }
+
       // Owner-only saved Moments
       match /saved/{momentId} {
         allow get, list: if isOwner(userId);
@@ -294,7 +351,7 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(momentId);
       }
 
-      // User-scoped notifications
+      // User-scoped notifications (respects blocking)
       match /notifications/{notificationId} {
         allow get, list: if isOwner(userId);
         allow create: if isSignedIn() &&
@@ -302,6 +359,7 @@ service cloud.firestore {
                          incoming().userId == userId &&
                          incoming().actorId == request.auth.uid &&
                          incoming().read == false &&
+                         isNotBlocked(userId, request.auth.uid) &&
                          incoming().keys().hasAll(['userId', 'actorId', 'kind', 'title', 'read', 'createdAt']) &&
                          incoming().keys().hasOnly(['userId', 'actorId', 'actorName', 'kind', 'title', 'body', 'targetId', 'read', 'createdAt']) &&
                          isValidNotification(incoming());
@@ -319,11 +377,15 @@ service cloud.firestore {
     // --- /moments/{momentId} ---
     match /moments/{momentId} {
       allow get: if isValidId(momentId) && canViewMomentData(existing());
+      // Queries MUST constrain visibility/ownership/membership; blocked edges are denied on get/read.
       allow list: if isSignedIn() && (
-        existing().visibility == 'PUBLIC' ||
         existing().ownerId == request.auth.uid ||
-        request.auth.uid in existing().invitedUids ||
-        request.auth.uid in existing().participantUids
+        existing().visibility == 'PUBLIC' ||
+        (existing().visibility == 'CONNECTIONS' && isConnected(existing().ownerId, request.auth.uid) && isNotBlocked(existing().ownerId, request.auth.uid)) ||
+        (existing().visibility == 'INVITE_ONLY' && (
+          request.auth.uid in existing().invitedUids ||
+          request.auth.uid in existing().participantUids
+        ))
       );
 
       allow create: if isSignedIn() &&
@@ -337,35 +399,47 @@ service cloud.firestore {
                        incoming().keys().hasOnly(['ownerId', 'ownerDisplayName', 'ownerPseudonym', 'title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'originMomentId', 'originTitle', 'originOwnerId', 'rippleGeneration', 'participantUids', 'invitedUids', 'moderatorUids', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
                        isValidMoment(incoming());
 
-      // Terminal state lock: ARCHIVED Moments are strictly read-only
+      // Terminal state lock: ARCHIVED Moments are strictly read-only.
+      // Check affectedKeys() before cross-document get/exists calls to stay well under the 1000-expression limit.
       allow update: if isSignedIn() &&
                        isValidId(momentId) &&
                        existing().lifecycle != 'ARCHIVED' &&
-                       isValidMoment(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt && (
                          // Action 1: Owner manages metadata, Mixed Access, or lifecycle
                          (existing().ownerId == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'invitedUids', 'moderatorUids', 'updatedAt'])) ||
-                         // Action 2: Viewer joins an OPEN Moment
-                         (canViewMomentData(existing()) &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'invitedUids', 'moderatorUids', 'updatedAt']) &&
+                          isValidMoment(incoming())) ||
+                         // Action 2: Viewer joins an OPEN Moment (append-only self-join)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participantCount', 'updatedAt']) &&
                           existing().participation == 'OPEN' &&
                           existing().lifecycle in ['ACTIVE', 'EVOLVING'] &&
+                          !(request.auth.uid in existing().participantUids) &&
                           request.auth.uid in incoming().participantUids &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['participantUids', 'participantCount', 'updatedAt'])) ||
-                         // Action 3: Viewer updates aggregate Resonance counter
-                         (canViewMomentData(existing()) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['resonatedCount', 'updatedAt']) &&
-                          (incoming().resonatedCount == existing().resonatedCount + 1 || incoming().resonatedCount == existing().resonatedCount - 1)) ||
+                          incoming().participantUids.hasAll(existing().participantUids) &&
+                          incoming().participantUids.size() == existing().participantUids.size() + 1 &&
+                          incoming().participantCount == incoming().participantUids.size() &&
+                          canViewMomentData(existing())) ||
+                         // Action 3: Viewer updates aggregate Resonance counter (+/- 1)
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['resonatedCount', 'updatedAt']) &&
+                          incoming().resonatedCount is int && incoming().resonatedCount >= 0 &&
+                          (incoming().resonatedCount == existing().resonatedCount + 1 || incoming().resonatedCount == existing().resonatedCount - 1) &&
+                          canViewMomentData(existing())) ||
                          // Action 4: Contributor increments contribution count (and evolves ACTIVE -> EVOLVING)
-                         (canContributeToMoment(existing()) &&
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['contributionCount', 'lifecycle', 'updatedAt']) &&
                           incoming().contributionCount == existing().contributionCount + 1 &&
                           (incoming().lifecycle == existing().lifecycle || (existing().lifecycle == 'ACTIVE' && incoming().lifecycle == 'EVOLVING')) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['contributionCount', 'lifecycle', 'updatedAt'])) ||
-                         // Action 5: Ripple remix counter increment
-                         (canViewMomentData(existing()) &&
+                          canContributeToMoment(existing())) ||
+                         // Action 5: Author decrements contribution count on deletion before CLOSING/ARCHIVED
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['contributionCount', 'updatedAt']) &&
+                          existing().lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING'] &&
+                          existing().contributionCount > 0 &&
+                          incoming().contributionCount == existing().contributionCount - 1 &&
+                          canViewMomentData(existing())) ||
+                         // Action 6: Ripple remix counter increment
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['remixCount', 'updatedAt']) &&
                           incoming().remixCount == existing().remixCount + 1 &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['remixCount', 'updatedAt']))
+                          canViewMomentData(existing()))
                        );
 
       allow delete: if isSignedIn() && isValidId(momentId) && existing().ownerId == request.auth.uid && existing().lifecycle != 'ARCHIVED';
@@ -387,7 +461,7 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['momentId', 'momentOwnerId', 'authorId', 'authorName', 'authorPseudonym', 'contentType', 'body', 'linkUrl', 'imageUri', 'structuredPrompt', 'structuredAnswer', 'archiveConsent', 'createdAt', 'updatedAt']) &&
                          isValidContribution(incoming());
 
-        // CRITICAL: Only the contribution author can modify their own archiveConsent.
+        // CRITICAL: Only the contribution author can modify their own archiveConsent or edit content.
         // Owners and moderators are strictly forbidden from approving/declining on behalf of others.
         allow update: if isSignedIn() &&
                          isValidId(contributionId) &&
@@ -398,14 +472,20 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          existing().authorId == request.auth.uid && (
                            // Consent decision allowed during ACTIVE, EVOLVING, CLOSING
-                           (incoming().diff(existing()).affectedKeys().hasOnly(['archiveConsent', 'updatedAt'])) ||
+                           (momentExists(momentId) &&
+                            getMoment(momentId).lifecycle != 'ARCHIVED' &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['archiveConsent', 'updatedAt'])) ||
                            // Content edit allowed only before CLOSING/ARCHIVED
                            (momentExists(momentId) &&
                             getMoment(momentId).lifecycle in ['CREATED', 'ACTIVE', 'EVOLVING'] &&
                             incoming().diff(existing()).affectedKeys().hasOnly(['body', 'linkUrl', 'structuredAnswer', 'updatedAt']))
                          );
 
-        allow delete: if isSignedIn() && isValidId(contributionId) && existing().authorId == request.auth.uid;
+        allow delete: if isSignedIn() &&
+                         isValidId(contributionId) &&
+                         existing().authorId == request.auth.uid &&
+                         momentExists(momentId) &&
+                         getMoment(momentId).lifecycle != 'ARCHIVED';
       }
 
       // --- Chronological Event History ---
@@ -464,11 +544,19 @@ service cloud.firestore {
                          isValidId(contributorId) &&
                          isValidArchiveRequest(incoming()) &&
                          existing().contributorId == request.auth.uid &&
+                         momentExists(momentId) &&
+                         getMoment(momentId).lifecycle != 'ARCHIVED' &&
                          incoming().contributorId == existing().contributorId &&
                          incoming().momentOwnerId == existing().momentOwnerId &&
                          incoming().momentId == existing().momentId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      }
+
+      // --- Consolidated Immutable Archive Snapshot (Cloud Functions Admin SDK ONLY) ---
+      match /archiveSnapshot/{docId} {
+        allow get, list: if isSignedIn() && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+        allow write: if false;
       }
     }
 
@@ -479,8 +567,10 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(connectionId) &&
+                       connectionId == canonicalEdgeId(incoming().requesterId, incoming().targetId) &&
                        incoming().requesterId == request.auth.uid &&
                        incoming().status == 'PENDING' &&
+                       isNotBlocked(incoming().requesterId, incoming().targetId) &&
                        incoming().keys().hasAll(['requesterId', 'targetId', 'memberUids', 'status', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['requesterId', 'requesterName', 'targetId', 'targetName', 'memberUids', 'status', 'note', 'createdAt', 'updatedAt']) &&
                        isValidConnection(incoming());
@@ -491,6 +581,7 @@ service cloud.firestore {
                        existing().targetId == request.auth.uid &&
                        existing().status == 'PENDING' &&
                        incoming().status == 'ACCEPTED' &&
+                       isNotBlocked(existing().requesterId, existing().targetId) &&
                        incoming().requesterId == existing().requesterId &&
                        incoming().targetId == existing().targetId &&
                        incoming().createdAt == existing().createdAt &&
@@ -505,6 +596,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && existing().blockerId == request.auth.uid;
       allow create: if isSignedIn() &&
                        isValidId(blockId) &&
+                       blockId == incoming().blockerId + '_' + incoming().blockedId &&
                        incoming().blockerId == request.auth.uid &&
                        incoming().keys().hasAll(['blockerId', 'blockedId', 'createdAt']) &&
                        incoming().keys().hasOnly(['blockerId', 'blockedId', 'createdAt']) &&
@@ -532,6 +624,7 @@ service cloud.firestore {
       allow create: if isSignedIn() &&
                        isValidId(conversationId) &&
                        request.auth.uid in incoming().memberUids &&
+                       (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                        incoming().keys().hasAll(['memberUids', 'title', 'createdAt', 'updatedAt']) &&
                        incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'originMomentId', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming());
@@ -554,6 +647,7 @@ service cloud.firestore {
                          incoming().conversationId == conversationId &&
                          incoming().senderId == request.auth.uid &&
                          request.auth.uid in incoming().memberUids &&
+                         (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
                          incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
                          isValidMessage(incoming());

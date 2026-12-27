@@ -397,6 +397,8 @@ fun MomentaAppShell(
                             val detailMomentState by detailVm.momentState.collectAsStateWithLifecycle()
                             val contributions by detailVm.contributions.collectAsStateWithLifecycle()
                             val events by detailVm.events.collectAsStateWithLifecycle()
+                            val rippleBranches by detailVm.rippleBranches.collectAsStateWithLifecycle()
+                            val uploadProgress by detailVm.uploadProgress.collectAsStateWithLifecycle()
                             val isResonated by detailVm.isResonated.collectAsStateWithLifecycle()
                             val archiveRequests by detailVm.archiveRequests.collectAsStateWithLifecycle()
                             val archiveSummaryState by detailVm.archiveSummaryState.collectAsStateWithLifecycle()
@@ -415,6 +417,8 @@ fun MomentaAppShell(
                                 momentState = detailMomentState,
                                 contributions = contributions,
                                 events = events,
+                                rippleBranches = rippleBranches,
+                                uploadProgress = uploadProgress,
                                 isResonated = isResonated,
                                 archiveRequests = archiveRequests,
                                 archiveSummaryState = archiveSummaryState,
@@ -439,6 +443,9 @@ fun MomentaAppShell(
                                         onAdded = {}
                                     )
                                 },
+                                onEditMoment = detailVm::updateMoment,
+                                onEditContribution = detailVm::editContribution,
+                                onDeleteContribution = detailVm::deleteContribution,
                                 onInitiateClosing = detailVm::initiateClosing,
                                 onRespondConsent = detailVm::respondToConsent,
                                 onFinalizeArchive = detailVm::finalizeArchive,

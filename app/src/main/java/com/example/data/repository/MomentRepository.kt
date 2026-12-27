@@ -151,6 +151,35 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    /**
+     * Queries public downstream Ripple / Remix Moments linked to [originMomentId].
+     */
+    fun observeRippleBranches(originMomentId: String): Flow<List<Moment>> = flow {
+        if (originMomentId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "moments"
+        emitAll(
+            db.collection("moments")
+                .whereEqualTo("originMomentId", originMomentId)
+                .whereEqualTo("visibility", MomentVisibility.PUBLIC.name)
+                .limit(20)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                }
+                .catch { error ->
+                    if (error.isPureCancellation()) throw error
+                    if (auth.currentUser?.uid != null) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
     fun observeIsResonated(momentId: String, userId: String): Flow<Boolean> = flow {
         if (momentId.isBlank() || userId.isBlank()) {
             emit(false)
@@ -340,6 +369,139 @@ class MomentRepository(private val db: FirebaseFirestore) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Checks live resonance document existence before toggling so Pulse/Explore quick taps
+     * never double-increment counters.
+     */
+    suspend fun toggleResonanceAuto(moment: Moment): Result<Boolean> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val exists = try {
+            db.collection("moments").document(moment.id)
+                .collection("resonances").document(uid)
+                .get().await().exists()
+        } catch (_: Exception) {
+            false
+        }
+        return toggleResonance(moment, exists)
+    }
+
+    /**
+     * Owner-only metadata and Mixed Access update while Moment is not permanently ARCHIVED.
+     */
+    suspend fun updateMoment(
+        moment: Moment,
+        title: String,
+        description: String,
+        purpose: String,
+        visibility: MomentVisibility,
+        participation: ParticipationPermission,
+        tags: List<String>
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "moments/${moment.id}"
+        return try {
+            require(moment.ownerId == uid) { "Only the Moment owner can edit this Moment." }
+            require(moment.lifecycleEnum != MomentLifecycle.ARCHIVED) { "Archived Moments are read-only." }
+            val cleanTitle = title.trim().take(120)
+            val cleanDesc = description.trim().take(1500)
+            require(cleanTitle.length >= 2) { "Title must be at least 2 characters." }
+            require(cleanDesc.isNotEmpty()) { "Description is required." }
+            val boundedTags = tags.map { it.trim().take(24) }.filter { it.isNotEmpty() }.distinct().take(8)
+
+            db.collection("moments").document(moment.id).update(
+                mapOf(
+                    "title" to cleanTitle,
+                    "description" to cleanDesc,
+                    "purpose" to purpose.trim().take(280),
+                    "visibility" to visibility.name,
+                    "participation" to participation.name,
+                    "tags" to boundedTags,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Author-only edit of an existing contribution prior to CLOSING/ARCHIVED.
+     */
+    suspend fun updateContribution(
+        moment: Moment,
+        contribution: Contribution,
+        body: String,
+        linkUrl: String,
+        structuredAnswer: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "moments/${moment.id}/contributions/${contribution.id}"
+        return try {
+            require(contribution.authorId == uid) { "Only the author can edit this contribution." }
+            require(moment.lifecycleEnum in listOf(MomentLifecycle.CREATED, MomentLifecycle.ACTIVE, MomentLifecycle.EVOLVING)) {
+                "Contributions cannot be edited once closing or archived."
+            }
+            require(body.trim().isNotEmpty() || structuredAnswer.trim().isNotEmpty()) {
+                "Contribution content cannot be empty."
+            }
+            db.collection("moments").document(moment.id)
+                .collection("contributions").document(contribution.id)
+                .update(
+                    mapOf(
+                        "body" to body.trim().take(2000),
+                        "linkUrl" to linkUrl.trim().take(500),
+                        "structuredAnswer" to structuredAnswer.trim().take(1000),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Author-only deletion of a contribution prior to ARCHIVED state.
+     */
+    suspend fun deleteContribution(moment: Moment, contribution: Contribution): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "moments/${moment.id}/contributions/${contribution.id}"
+        return try {
+            require(contribution.authorId == uid) { "Only the author can delete this contribution." }
+            require(moment.lifecycleEnum != MomentLifecycle.ARCHIVED) { "Archived Moments are read-only." }
+            db.collection("moments").document(moment.id)
+                .collection("contributions").document(contribution.id)
+                .delete().await()
+
+            if (moment.lifecycleEnum in listOf(MomentLifecycle.CREATED, MomentLifecycle.ACTIVE, MomentLifecycle.EVOLVING) &&
+                moment.contributionCount > 0L
+            ) {
+                try {
+                    db.collection("moments").document(moment.id).update(
+                        mapOf(
+                            "contributionCount" to FieldValue.increment(-1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } catch (_: Exception) {
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }
