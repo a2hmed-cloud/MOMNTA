@@ -34,11 +34,36 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Configure Gradle caching
-        uses: gradle/actions/setup-gradle@v4
+      - name: Detect Gradle Wrapper & pinned version
+        id: gradle_env
+        run: |
+          if [ -f "gradlew" ]; then
+            chmod +x gradlew
+            echo "has_wrapper=true" >> "$GITHUB_OUTPUT"
+            echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=wrapper" >> "$GITHUB_OUTPUT"
+            echo "Using repository Gradle Wrapper (./gradlew)."
+          else
+            PINNED_VERSION=$(sed -n 's/.*gradle-\([0-9.]*\)-bin\.zip.*/\1/p' gradle/wrapper/gradle-wrapper.properties | head -n 1)
+            if [ -z "$PINNED_VERSION" ]; then
+              PINNED_VERSION="9.3.1"
+            fi
+            echo "has_wrapper=false" >> "$GITHUB_OUTPUT"
+            echo "cmd=gradle" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=$PINNED_VERSION" >> "$GITHUB_OUTPUT"
+            echo "gradlew not present in repo; using pinned Gradle $PINNED_VERSION from gradle-wrapper.properties."
+          fi
 
-      - name: Ensure Gradle Wrapper is executable
-        run: chmod +x gradlew
+      - name: Configure Gradle caching & version
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.gradle_env.outputs.gradle_version }}
+
+      - name: Ensure Android SDK licenses are accepted
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Configure Firebase google-services.json securely
         env:
@@ -67,6 +92,9 @@ jobs:
           elif [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
             printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > debug.keystore
             echo "Restored debug.keystore from DEBUG_KEYSTORE_BASE64."
+          elif [ -f "debug.keystore.base64" ] && [ -s "debug.keystore.base64" ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+            echo "Restored debug.keystore from repository debug.keystore.base64."
           else
             echo "Generating ephemeral CI debug.keystore (SHA-1 will differ from local Firebase Auth SHA-1)."
             keytool -genkeypair -v \
@@ -81,10 +109,10 @@ jobs:
           fi
 
       - name: Run JVM unit tests
-        run: ./gradlew :app:testDebugUnitTest --stacktrace
+        run: ${{ steps.gradle_env.outputs.cmd }} :app:testDebugUnitTest --stacktrace
 
       - name: Build debug APK
-        run: ./gradlew :app:assembleDebug --stacktrace
+        run: ${{ steps.gradle_env.outputs.cmd }} :app:assembleDebug --stacktrace
 
       - name: Verify debug APK output
         run: |
@@ -139,9 +167,28 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Configure Gradle caching
+      - name: Detect Gradle Wrapper & pinned version
+        id: release_gradle_env
+        if: steps.check_secrets.outputs.ready == 'true'
+        run: |
+          if [ -f "gradlew" ]; then
+            chmod +x gradlew
+            echo "cmd=./gradlew" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=wrapper" >> "$GITHUB_OUTPUT"
+          else
+            PINNED_VERSION=$(sed -n 's/.*gradle-\([0-9.]*\)-bin\.zip.*/\1/p' gradle/wrapper/gradle-wrapper.properties | head -n 1)
+            if [ -z "$PINNED_VERSION" ]; then
+              PINNED_VERSION="9.3.1"
+            fi
+            echo "cmd=gradle" >> "$GITHUB_OUTPUT"
+            echo "gradle_version=$PINNED_VERSION" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Configure Gradle caching & version
         if: steps.check_secrets.outputs.ready == 'true'
         uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ steps.release_gradle_env.outputs.gradle_version }}
 
       - name: Decode Firebase config and release keystore
         if: steps.check_secrets.outputs.ready == 'true'
@@ -160,9 +207,7 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/my-upload-key.jks
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: |
-          chmod +x gradlew
-          ./gradlew :app:assembleRelease --stacktrace
+        run: ${{ steps.release_gradle_env.outputs.cmd }} :app:assembleRelease --stacktrace
 
       - name: Clean up temporary release keystore
         if: always()
