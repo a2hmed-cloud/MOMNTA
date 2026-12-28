@@ -99,16 +99,24 @@ export interface NotificationPayloadInput {
   body: unknown;
   targetId: unknown;
   isPublicTarget: boolean;
+  actorName?: unknown;
+  messageId?: unknown;
+  encrypted?: unknown;
 }
 
 /**
  * Privacy-safe FCM payload builder.
- * Always redacts titles and bodies for non-public or unverified Moment targets.
+ * Always redacts titles and bodies for non-public or unverified Moment targets,
+ * and never emits plaintext `preview` when a chat message is encrypted.
  */
 export function buildSafeNotificationPayload(input: NotificationPayloadInput): {
   kind: string;
   momentId: string;
   conversationId: string;
+  messageId: string;
+  senderName: string;
+  encrypted: "true" | "false";
+  preview: string;
   channelId: "momenta_messages" | "momenta_living_moments";
   isPrivate: "true" | "false";
   title: string;
@@ -117,12 +125,30 @@ export function buildSafeNotificationPayload(input: NotificationPayloadInput): {
   const kind = typeof input.kind === "string" ? input.kind : "";
   const targetId = typeof input.targetId === "string" ? input.targetId : "";
   const isMessage = kind === "MESSAGE";
+  const isEncryptedMessage = isMessage && input.encrypted !== false;
   const isPrivate = isMessage || (kind !== "CONNECTION_REQUEST" && !input.isPublicTarget);
+
+  const messageId =
+    isMessage && typeof input.messageId === "string"
+      ? input.messageId.trim().slice(0, 128)
+      : "";
+  const senderName =
+    isMessage && typeof input.actorName === "string"
+      ? input.actorName.trim().slice(0, 60)
+      : "";
+  const preview =
+    isMessage && !isEncryptedMessage
+      ? String(input.body ?? "").slice(0, 160)
+      : "";
 
   return {
     kind,
     momentId: isMessage ? "" : targetId,
     conversationId: isMessage ? targetId : "",
+    messageId,
+    senderName,
+    encrypted: isEncryptedMessage ? "true" : "false",
+    preview,
     channelId: isMessage ? "momenta_messages" : "momenta_living_moments",
     isPrivate: isPrivate ? "true" : "false",
     title: isPrivate

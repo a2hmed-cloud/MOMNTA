@@ -54,13 +54,35 @@ describe("MOMENTA Vercel Spark push dispatch helpers", () => {
       body: "Secret chat text should never appear on lockscreen",
       targetId: "dm_u1_u2",
       isPublicTarget: true,
+      actorName: "Nadia",
+      messageId: "msg_enc_77",
+      encrypted: true,
     });
     assert.equal(chatPayload.channelId, "momenta_messages");
     assert.equal(chatPayload.isPrivate, "true");
     assert.equal(chatPayload.title, "MOMENTA");
     assert.equal(chatPayload.body, "You have a new message in MOMENTA.");
     assert.equal(chatPayload.conversationId, "dm_u1_u2");
+    assert.equal(chatPayload.messageId, "msg_enc_77");
+    assert.equal(chatPayload.senderName, "Nadia");
+    assert.equal(chatPayload.encrypted, "true");
+    assert.equal(chatPayload.preview, "");
     assert.equal(chatPayload.momentId, "");
+
+    const plainChatPayload = buildSafeNotificationPayload({
+      kind: "MESSAGE",
+      title: "Message from Nadia",
+      body: "Hey, are we meeting at 6?",
+      targetId: "grp_1",
+      isPublicTarget: false,
+      actorName: "Nadia",
+      messageId: "msg_plain_1",
+      encrypted: false,
+    });
+    assert.equal(plainChatPayload.encrypted, "false");
+    assert.equal(plainChatPayload.preview, "Hey, are we meeting at 6?");
+    assert.equal(plainChatPayload.senderName, "Nadia");
+    assert.equal(plainChatPayload.messageId, "msg_plain_1");
 
     const privateMomentPayload = buildSafeNotificationPayload({
       kind: "CONTRIBUTED",

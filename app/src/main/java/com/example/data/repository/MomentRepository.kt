@@ -37,13 +37,14 @@ class MomentRepository(private val db: FirebaseFirestore) {
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
 
-    fun observePublicMoments(): Flow<List<Moment>> = flow {
+    fun observePublicMoments(limit: Long = 12L): Flow<List<Moment>> = flow {
         val uid = requireUserId()
         val path = "moments"
+        val boundedLimit = limit.coerceIn(6L, 200L)
         emitAll(
             db.collection("moments")
                 .whereEqualTo("visibility", MomentVisibility.PUBLIC.name)
-                .limit(60)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -59,16 +60,17 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeMyMoments(userId: String): Flow<List<Moment>> = flow {
+    fun observeMyMoments(userId: String, limit: Long = 15L): Flow<List<Moment>> = flow {
         if (userId.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val path = "moments"
+        val boundedLimit = limit.coerceIn(6L, 200L)
         emitAll(
             db.collection("moments")
                 .whereEqualTo("ownerId", userId)
-                .limit(60)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -107,15 +109,17 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeContributions(momentId: String): Flow<List<Contribution>> = flow {
+    fun observeContributions(momentId: String, limit: Long = 10L): Flow<List<Contribution>> = flow {
         if (momentId.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val path = "moments/$momentId/contributions"
+        val boundedLimit = limit.coerceIn(5L, 200L)
         emitAll(
             db.collection("moments").document(momentId).collection("contributions")
                 .orderBy("createdAt", Query.Direction.ASCENDING)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(Contribution::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -130,16 +134,17 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeEvents(momentId: String): Flow<List<MomentEvent>> = flow {
+    fun observeEvents(momentId: String, limit: Long = 10L): Flow<List<MomentEvent>> = flow {
         if (momentId.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val path = "moments/$momentId/events"
+        val boundedLimit = limit.coerceIn(5L, 150L)
         emitAll(
             db.collection("moments").document(momentId).collection("events")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(30)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(MomentEvent::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

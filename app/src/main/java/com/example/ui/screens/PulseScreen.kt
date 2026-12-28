@@ -51,6 +51,7 @@ import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.core.designsystem.TabletMomentCard
 import com.example.domain.model.Moment
 import com.example.domain.model.PulseChannel
@@ -65,6 +66,8 @@ fun PulseScreen(
     pulseState: UiState<List<RankedMoment>>,
     savedMoments: List<SavedMoment>,
     unreadNotificationCount: Int,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onSelectChannel: (PulseChannel) -> Unit,
     onOpenMoment: (String) -> Unit,
     onResonate: (Moment) -> Unit,
@@ -236,6 +239,15 @@ fun PulseScreen(
                                     }
                                 )
                             }
+                            if (hasMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "pulse_load_more") {
+                                    ShowMoreArrowButton(
+                                        label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                        onClick = onLoadMore,
+                                        testTag = "pulse_show_more_btn"
+                                    )
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -276,6 +288,15 @@ fun PulseScreen(
                                         )
                                     }
                                 )
+                            }
+                            if (hasMore) {
+                                item(key = "pulse_load_more") {
+                                    ShowMoreArrowButton(
+                                        label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                        onClick = onLoadMore,
+                                        testTag = "pulse_show_more_btn"
+                                    )
+                                }
                             }
                         }
                     }

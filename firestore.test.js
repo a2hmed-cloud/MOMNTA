@@ -528,6 +528,59 @@ test("Connections & Conversations: isolated to memberUids and independent of mom
     bobDb.collection("conversations").doc("conv1").collection("messages")
       .where("memberUids", "array-contains", BOB).get()
   );
+
+  // Descending createdAt paginated query without composite index works for members and fails for non-members
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("conv1").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(20)
+      .get()
+  );
+  await assertFails(
+    charlieDb.collection("conversations").doc("conv1").collection("messages")
+      .orderBy("createdAt", "desc")
+      .limit(20)
+      .get()
+  );
+
+  // Per-user reactions & readByUids updates succeed for own UID and reject forging another member's reaction
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("conv1").collection("messages").doc("msg1").update({
+      readByUids: [ALICE, BOB],
+      reactions: { [BOB]: "❤️" },
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("conv1").collection("messages").doc("msg1").update({
+      reactions: { [BOB]: "😂", [ALICE]: "👍" },
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv1").collection("messages").doc("msg1").update({
+      reactions: { [BOB]: "❤️", [ALICE]: "👍" },
+    })
+  );
+
+  // Notification with messageId + encrypted flag allowed from sender to recipient
+  await assertSucceeds(
+    aliceDb.collection("users").doc(BOB).collection("notifications").doc("msg_msg1").set({
+      userId: BOB,
+      actorId: ALICE,
+      actorName: "Alice",
+      kind: "MESSAGE",
+      category: "MESSAGES",
+      title: "Message from Alice",
+      body: "Encrypted message",
+      targetId: "conv1",
+      messageId: "msg1",
+      encrypted: true,
+      groupKey: "CONV_conv1",
+      dedupKey: "msg_msg1",
+      descendantActivity: false,
+      read: false,
+      createdAt: ts,
+    })
+  );
 });
 
 test("Moment updates: owner edit, append-only join, resonance, and remix counters succeed", async () => {

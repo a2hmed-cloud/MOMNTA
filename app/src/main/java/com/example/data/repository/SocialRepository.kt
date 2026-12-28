@@ -23,11 +23,13 @@ import com.example.domain.model.FollowEdge
 import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentVisibility
+import com.example.core.preferences.MomentaPreferences
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -40,6 +42,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -53,10 +56,19 @@ data class PeerVerificationInfo(
 
 class SocialRepository(
     private val db: FirebaseFirestore,
-    private val e2eeManager: MomentaE2eeManager? = null
+    private val e2eeManager: MomentaE2eeManager? = null,
+    private val preferences: MomentaPreferences? = null
 ) {
+    private data class CachedUserBundles(
+        val bundles: List<E2eeDevicePublicBundle>,
+        val fetchedAtMs: Long
+    )
+
     private val auth = Firebase.auth
     private val peerBundleCache = ConcurrentHashMap<String, E2eeDevicePublicBundle>()
+    private val userBundlesCache = ConcurrentHashMap<String, CachedUserBundles>()
+    private val publishedBundleSignatures = ConcurrentHashMap<String, String>()
+    private val markedReadMessageIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
@@ -64,18 +76,34 @@ class SocialRepository(
     /**
      * Publishes ONLY this device's public HPKE & Ed25519 keys to `/users/{uid}/e2eDevices/{deviceId}`.
      * Private keys remain wrapped inside Android Keystore on-device.
+     * Skips redundant Firestore writes when this exact device bundle was already published.
      */
-    suspend fun publishOwnE2eeDeviceBundle(): Result<E2eeDevicePublicBundle> {
+    suspend fun publishOwnE2eeDeviceBundle(forceRefresh: Boolean = false): Result<E2eeDevicePublicBundle> {
         val manager = e2eeManager ?: return Result.failure(IllegalStateException("E2EE manager unavailable."))
         return try {
             val uid = requireUserId()
             val bundle = manager.getPublicBundle(uid)
+            val signatureKey = "${bundle.deviceId}:${bundle.signingFingerprint}"
+            if (!forceRefresh) {
+                val memMatched = publishedBundleSignatures[uid] == signatureKey
+                val prefMatched = if (!memMatched) {
+                    preferences?.getPublishedE2eeBundleKey(uid) == signatureKey
+                } else false
+                if (memMatched || prefMatched) {
+                    publishedBundleSignatures[uid] = signatureKey
+                    peerBundleCache["${uid}_${bundle.deviceId}"] = bundle
+                    return Result.success(bundle)
+                }
+            }
             val payload = bundle.toPublicFirestoreMap() + ("updatedAt" to FieldValue.serverTimestamp())
             db.collection("users").document(uid)
                 .collection("e2eDevices").document(bundle.deviceId)
                 .set(payload, SetOptions.merge())
                 .await()
+            publishedBundleSignatures[uid] = signatureKey
+            preferences?.setPublishedE2eeBundleKey(uid, signatureKey)
             peerBundleCache["${uid}_${bundle.deviceId}"] = bundle
+            userBundlesCache.remove(uid)
             Result.success(bundle)
         } catch (e: CancellationException) {
             throw e
@@ -84,8 +112,16 @@ class SocialRepository(
         }
     }
 
-    suspend fun fetchDeviceBundlesForUser(userId: String): List<E2eeDevicePublicBundle> {
+    suspend fun fetchDeviceBundlesForUser(userId: String, forceRefresh: Boolean = false): List<E2eeDevicePublicBundle> {
         if (userId.isBlank()) return emptyList()
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            userBundlesCache[userId]?.let { cached ->
+                if (now - cached.fetchedAtMs < BUNDLE_CACHE_TTL_MS && cached.bundles.isNotEmpty()) {
+                    return cached.bundles
+                }
+            }
+        }
         return try {
             val snap = db.collection("users").document(userId)
                 .collection("e2eDevices")
@@ -93,10 +129,13 @@ class SocialRepository(
                 .await()
             val bundles = snap.toObjects(E2eeDevicePublicBundle::class.java)
                 .filter { it.isUsable }
-            bundles.forEach { peerBundleCache["${userId}_${it.deviceId}"] = it }
+            if (bundles.isNotEmpty()) {
+                userBundlesCache[userId] = CachedUserBundles(bundles, now)
+                bundles.forEach { peerBundleCache["${userId}_${it.deviceId}"] = it }
+            }
             bundles
         } catch (_: Exception) {
-            emptyList()
+            userBundlesCache[userId]?.bundles ?: emptyList()
         }
     }
 
@@ -232,15 +271,17 @@ class SocialRepository(
         )
     }
 
-    fun observeMessages(conversationId: String, userId: String): Flow<List<ChatMessage>> = flow {
+    fun observeMessages(conversationId: String, userId: String, limit: Long = 20L): Flow<List<ChatMessage>> = flow {
         if (conversationId.isBlank() || userId.isBlank()) {
             emit(emptyList())
             return@flow
         }
         val path = "conversations/$conversationId/messages"
+        val boundedLimit = limit.coerceIn(10L, 400L)
         emitAll(
             db.collection("conversations").document(conversationId).collection("messages")
-                .whereArrayContains("memberUids", userId)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     val raw = snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -255,6 +296,46 @@ class SocialRepository(
                     throw error
                 }
         )
+    }
+
+    suspend fun fetchAndDecryptMessageOnce(conversationId: String, messageId: String): ChatMessage? {
+        val uid = auth.currentUser?.uid ?: return null
+        if (conversationId.isBlank() || messageId.isBlank()) return null
+        return try {
+            val snap = db.collection("conversations").document(conversationId)
+                .collection("messages").document(messageId)
+                .get()
+                .await()
+            if (!snap.exists()) return null
+            val raw = snap.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return null
+            decryptMessageIfNeeded(raw, uid)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun getConversationOnce(conversationId: String): Conversation? {
+        if (auth.currentUser?.uid == null || conversationId.isBlank()) return null
+        return try {
+            val snap = db.collection("conversations").document(conversationId).get().await()
+            if (!snap.exists()) return null
+            snap.toObject(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun getMemberDisplayNameOnce(userId: String): String {
+        if (userId.isBlank()) return auth.currentUser?.displayName?.take(60)?.ifBlank { "Member" } ?: "Member"
+        return try {
+            val snap = db.collection("users").document(userId).get().await()
+            snap.getString("displayName")?.trim()?.take(60)?.ifBlank { null }
+                ?: auth.currentUser?.displayName?.take(60)?.ifBlank { "Member" }
+                ?: "Member"
+        } catch (_: Exception) {
+            auth.currentUser?.displayName?.take(60)?.ifBlank { "Member" } ?: "Member"
+        }
     }
 
     private suspend fun decryptMessageIfNeeded(msg: ChatMessage, currentUserId: String): ChatMessage {
@@ -705,7 +786,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId, isEncrypted = true)
             } else {
                 docRef.set(
                     mapOf(
@@ -727,7 +808,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100), safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100), safeMsgId, isEncrypted = false)
             }
             Result.success(safeMsgId)
         } catch (e: CancellationException) {
@@ -821,7 +902,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId, isEncrypted = true)
             } else {
                 baseFields["body"] = preview
                 baseFields["encrypted"] = false
@@ -832,7 +913,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment", safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment", safeMsgId, isEncrypted = false)
             }
             Result.success(safeMsgId)
         } catch (e: CancellationException) {
@@ -845,8 +926,13 @@ class SocialRepository(
 
     suspend fun markMessagesRead(conversationId: String, messages: List<ChatMessage>) {
         val uid = auth.currentUser?.uid ?: return
-        val unread = messages.filter { it.senderId != uid && uid !in it.readByUids }.take(50)
+        val unread = messages.filter { msg ->
+            msg.senderId != uid &&
+                uid !in msg.readByUids &&
+                !markedReadMessageIds.contains("${conversationId}_${msg.id}")
+        }.take(30)
         if (unread.isEmpty()) return
+        unread.forEach { markedReadMessageIds.add("${conversationId}_${it.id}") }
         try {
             val batch = db.batch()
             unread.forEach { msg ->
@@ -857,6 +943,86 @@ class SocialRepository(
             }
             batch.commit().await()
         } catch (_: Exception) {
+            unread.forEach { markedReadMessageIds.remove("${conversationId}_${it.id}") }
+        }
+    }
+
+    suspend fun markMessageSeenById(conversationId: String, messageId: String, notificationId: String = "") {
+        val uid = auth.currentUser?.uid ?: return
+        if (conversationId.isNotBlank() && messageId.isNotBlank()) {
+            val trackKey = "${conversationId}_${messageId}"
+            if (markedReadMessageIds.add(trackKey)) {
+                try {
+                    val msgRef = db.collection("conversations").document(conversationId)
+                        .collection("messages").document(messageId)
+                    db.runTransaction { tx ->
+                        val snap = tx.get(msgRef)
+                        if (snap.exists()) {
+                            val existing = (snap.get("readByUids") as? List<*>)
+                                ?.filterIsInstance<String>()
+                                .orEmpty()
+                            if (uid !in existing) {
+                                val updated = (existing + uid).distinct().take(10)
+                                tx.update(msgRef, "readByUids", updated)
+                            }
+                        }
+                    }.await()
+                } catch (_: Exception) {
+                    markedReadMessageIds.remove(trackKey)
+                }
+            }
+        }
+        if (notificationId.isNotBlank()) {
+            try {
+                db.collection("users").document(uid)
+                    .collection("notifications").document(notificationId)
+                    .update("read", true)
+                    .await()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    suspend fun toggleMessageReaction(
+        conversationId: String,
+        messageId: String,
+        emoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanEmoji = emoji.trim().take(16)
+        if (conversationId.isBlank() || messageId.isBlank() || cleanEmoji.isBlank()) {
+            return Result.failure(IllegalArgumentException("Invalid reaction parameters."))
+        }
+        val path = "conversations/$conversationId/messages/$messageId"
+        return try {
+            val msgRef = db.collection("conversations").document(conversationId)
+                .collection("messages").document(messageId)
+            db.runTransaction { tx ->
+                val snap = tx.get(msgRef)
+                if (!snap.exists()) throw IllegalStateException("Message not found.")
+                val existingReactions = (snap.get("reactions") as? Map<*, *>)
+                    ?.entries
+                    ?.mapNotNull { (k, v) ->
+                        val key = k as? String
+                        val value = v as? String
+                        if (!key.isNullOrBlank() && !value.isNullOrBlank()) key to value else null
+                    }
+                    ?.toMap()
+                    .orEmpty()
+                    .toMutableMap()
+                if (existingReactions[uid] == cleanEmoji) {
+                    existingReactions.remove(uid)
+                } else {
+                    existingReactions[uid] = cleanEmoji
+                }
+                tx.update(msgRef, "reactions", existingReactions)
+            }.await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
         }
     }
 
@@ -1000,7 +1166,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, placeholder, safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, placeholder, safeMsgId, isEncrypted = true)
             } else {
                 val b64Plain = withContext(Dispatchers.Default) {
                     Base64.encodeToString(rawBytes, Base64.NO_WRAP)
@@ -1051,7 +1217,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, fallbackPreview, safeMsgId)
+                notifyConversationMembers(conversation, uid, safeSender, fallbackPreview, safeMsgId, isEncrypted = false)
             }
             onProgress(1f)
             Result.success(safeMsgId)
@@ -1131,13 +1297,13 @@ class SocialRepository(
         senderId: String,
         senderName: String,
         preview: String,
-        messageId: String
+        messageId: String,
+        isEncrypted: Boolean = true
     ) {
         val safeMsgId = sanitizeFirestoreId(messageId)
         conversation.memberUids.filter { it != senderId }.forEach { recipientId ->
             try {
-                // Unique doc ID per message so Cloud Functions `onDocumentCreated` fires reliably
-                // while retries of the same clientMessageId stay idempotent.
+                // Unique doc ID per message so push dispatch stays idempotent across retries.
                 val notifId = sanitizeFirestoreId("msg_${safeMsgId}")
                 db.collection("users").document(recipientId)
                     .collection("notifications").document(notifId)
@@ -1149,8 +1315,10 @@ class SocialRepository(
                             "kind" to "MESSAGE",
                             "category" to "MESSAGES",
                             "title" to "Message from $senderName",
-                            "body" to preview.take(160),
+                            "body" to if (isEncrypted) MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER else preview.take(160),
                             "targetId" to conversation.id.take(128),
+                            "messageId" to safeMsgId.take(128),
+                            "encrypted" to isEncrypted,
                             "groupKey" to "CONV_${conversation.id}".take(128),
                             "dedupKey" to notifId.take(128),
                             "descendantActivity" to false,
@@ -1167,6 +1335,7 @@ class SocialRepository(
 
     companion object {
         private const val TAG = "MomentaSocialRepo"
+        private const val BUNDLE_CACHE_TTL_MS = 5 * 60 * 1000L
 
         fun resolveConversationTitle(conversation: Conversation, currentUserId: String): String {
             if (conversation.isGroupConversation) return conversation.title.ifBlank { "Group" }

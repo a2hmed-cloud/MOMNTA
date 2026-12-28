@@ -25,7 +25,7 @@ class MomentaContainer(context: Context) {
     }
     val profileRepository: ProfileRepository by lazy { ProfileRepository(firestore) }
     val momentRepository: MomentRepository by lazy { MomentRepository(firestore) }
-    val socialRepository: SocialRepository by lazy { SocialRepository(firestore, e2eeManager) }
+    val socialRepository: SocialRepository by lazy { SocialRepository(firestore, e2eeManager, preferences) }
     val mediaStorageRepository: MediaStorageRepository by lazy { MediaStorageRepository(appContext, firestore) }
     val assistant: MomentaAssistant by lazy { FirebaseMomentaAssistant() }
     val updateManager: MomentaUpdateManager by lazy { MomentaUpdateManager(appContext, preferences) }

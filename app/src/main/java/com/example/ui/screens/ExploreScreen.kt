@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
@@ -49,6 +50,7 @@ import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.core.designsystem.TabletMomentCard
 import com.example.core.designsystem.momentTypeIcon
 import com.example.domain.model.Moment
@@ -63,6 +65,8 @@ fun ExploreScreen(
     typeFilter: MomentType?,
     momentsState: UiState<List<Moment>>,
     savedMoments: List<SavedMoment>,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onQueryChange: (String) -> Unit,
     onTypeFilterChange: (MomentType?) -> Unit,
     onOpenMoment: (String) -> Unit,
@@ -212,6 +216,15 @@ fun ExploreScreen(
                                     }
                                 )
                             }
+                            if (hasMore) {
+                                item(span = { GridItemSpan(maxLineSpan) }, key = "explore_load_more") {
+                                    ShowMoreArrowButton(
+                                        label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                        onClick = onLoadMore,
+                                        testTag = "explore_show_more_btn"
+                                    )
+                                }
+                            }
                         }
                     } else {
                         LazyColumn(
@@ -240,6 +253,15 @@ fun ExploreScreen(
                                         )
                                     }
                                 )
+                            }
+                            if (hasMore) {
+                                item(key = "explore_load_more") {
+                                    ShowMoreArrowButton(
+                                        label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                        onClick = onLoadMore,
+                                        testTag = "explore_show_more_btn"
+                                    )
+                                }
                             }
                         }
                     }

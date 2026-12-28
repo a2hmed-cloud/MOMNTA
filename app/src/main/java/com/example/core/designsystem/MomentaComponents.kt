@@ -27,6 +27,8 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
@@ -948,6 +950,55 @@ fun TabletMomentCard(
                     activeTint = palette.neutralAccent,
                     onClick = onSave,
                     testTag = "tablet_save_${moment.id}"
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ShowMoreArrowButton(
+    label: String,
+    onClick: () -> Unit,
+    loadUpward: Boolean = false,
+    testTag: String = "show_more_btn",
+    modifier: Modifier = Modifier
+) {
+    val palette = MomentaColors.current
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 8.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(100.dp),
+            color = palette.elevatedSurface,
+            border = BorderStroke(1.dp, palette.border),
+            onClick = onClick,
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .testTag(testTag)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = if (loadUpward) {
+                        Icons.Outlined.KeyboardArrowUp
+                    } else {
+                        Icons.Outlined.KeyboardArrowDown
+                    },
+                    contentDescription = null,
+                    tint = palette.mutedPurple,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = palette.primaryText
                 )
             }
         }

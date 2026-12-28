@@ -64,6 +64,7 @@ import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
 import android.graphics.Bitmap
@@ -110,7 +111,14 @@ fun ConnectionsScreen(
     onLoadPeerVerification: (String, (PeerVerificationInfo?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onMarkPeerVerified: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onOpenMoment: (String) -> Unit = {},
-    onReportUser: (String, String) -> Unit = { _, _ -> }
+    onReportUser: (String, String) -> Unit = { _, _ -> },
+    hasMoreDirectory: Boolean = false,
+    onLoadMoreDirectory: () -> Unit = {},
+    splitHasMoreMessages: Boolean = false,
+    onLoadMoreSplitMessages: () -> Unit = {},
+    splitWallpaperPath: String? = null,
+    onSetSplitWallpaper: (String?) -> Unit = {},
+    onToggleSplitReaction: (String, String) -> Unit = { _, _ -> }
 ) {
     val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
@@ -339,6 +347,15 @@ fun ConnectionsScreen(
                                                 }
                                             }
                                         }
+                                    }
+                                }
+                                if (hasMoreDirectory) {
+                                    item(key = "directory_load_more") {
+                                        ShowMoreArrowButton(
+                                            label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                            onClick = onLoadMoreDirectory,
+                                            testTag = "directory_show_more_btn"
+                                        )
                                     }
                                 }
                             }
@@ -578,7 +595,12 @@ fun ConnectionsScreen(
                         onSendImageMessage = { uri, caption -> onSendSplitImageMessage(activeConv, uri, caption) },
                         onSendVoiceMessage = { path, dur, caption -> onSendSplitVoiceMessage(activeConv, path, dur, caption) },
                         onLoadChatImageBitmap = onLoadChatImageBitmap,
-                        onLoadChatAudioFile = onLoadChatAudioFile
+                        onLoadChatAudioFile = onLoadChatAudioFile,
+                        hasMoreMessages = splitHasMoreMessages,
+                        onLoadMoreMessages = onLoadMoreSplitMessages,
+                        wallpaperPath = splitWallpaperPath,
+                        onSetWallpaper = onSetSplitWallpaper,
+                        onToggleReaction = onToggleSplitReaction
                     )
                 }
             }

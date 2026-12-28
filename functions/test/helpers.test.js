@@ -124,10 +124,17 @@ describe("MOMENTA Cloud Functions helpers", async () => {
       body: "Secret E2EE message preview",
       targetId: "dm_alice_bob",
       isPublicTarget: true,
+      actorName: "Alice",
+      messageId: "m_123",
+      encrypted: true,
     });
     assert.equal(messagePayload.isPrivate, "true");
     assert.equal(messagePayload.title, "MOMENTA");
     assert.ok(!messagePayload.body.includes("Secret"));
+    assert.equal(messagePayload.preview, "");
+    assert.equal(messagePayload.encrypted, "true");
+    assert.equal(messagePayload.messageId, "m_123");
+    assert.equal(messagePayload.senderName, "Alice");
     assert.equal(messagePayload.momentId, "");
     assert.equal(messagePayload.conversationId, "dm_alice_bob");
     assert.equal(messagePayload.channelId, "momenta_messages");

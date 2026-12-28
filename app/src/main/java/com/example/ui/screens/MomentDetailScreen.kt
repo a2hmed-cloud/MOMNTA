@@ -85,6 +85,7 @@ import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.core.designsystem.momentTypeIcon
 import com.example.core.designsystem.visibilityIcon
 import com.example.data.repository.SocialRepository
@@ -137,7 +138,11 @@ fun MomentDetailScreen(
     isFollowingAuthor: Boolean = false,
     onToggleFollowAuthor: (String, String) -> Unit = { _, _ -> },
     onToggleBlockAuthor: (String) -> Unit = {},
-    onDeleteMoment: ((() -> Unit) -> Unit)? = null
+    onDeleteMoment: ((() -> Unit) -> Unit)? = null,
+    hasMoreContributions: Boolean = false,
+    onLoadMoreContributions: () -> Unit = {},
+    hasMoreEvents: Boolean = false,
+    onLoadMoreEvents: () -> Unit = {}
 ) {
     val palette = MomentaColors.current
     val context = LocalContext.current
@@ -651,6 +656,15 @@ fun MomentDetailScreen(
                                                 }
                                             )
                                         }
+                                        if (hasMoreContributions) {
+                                            item(key = "detail_contribs_load_more") {
+                                                ShowMoreArrowButton(
+                                                    label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                                    onClick = onLoadMoreContributions,
+                                                    testTag = "detail_contribs_show_more_btn"
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 1 -> {
@@ -693,6 +707,15 @@ fun MomentDetailScreen(
                                                     text = formatRelativeMomentTime(ev.createdAt?.toDate()?.time ?: 0L, isArabic),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = palette.neutralAccent
+                                                )
+                                            }
+                                        }
+                                        if (hasMoreEvents) {
+                                            item(key = "detail_events_load_more") {
+                                                ShowMoreArrowButton(
+                                                    label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                                    onClick = onLoadMoreEvents,
+                                                    testTag = "detail_events_show_more_btn"
                                                 )
                                             }
                                         }

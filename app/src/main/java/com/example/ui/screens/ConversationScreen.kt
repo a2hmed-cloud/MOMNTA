@@ -3,15 +3,20 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,6 +39,7 @@ import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
@@ -44,6 +50,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Hub
@@ -60,6 +67,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -68,12 +76,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -90,6 +101,7 @@ import com.example.core.designsystem.EditorialErrorBanner
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
 import com.example.core.designsystem.MomentaColors
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.core.designsystem.momentTypeIcon
 import com.example.core.media.ChatAudioPlayer
 import com.example.core.media.ChatAudioRecorder
@@ -102,10 +114,14 @@ import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ConversationScreen(
     isArabic: Boolean,
@@ -132,7 +148,12 @@ fun ConversationScreen(
     onSendImageMessage: (String, String) -> Unit = { _, _ -> },
     onSendVoiceMessage: (String, Long, String) -> Unit = { _, _, _ -> },
     onLoadChatImageBitmap: suspend (ChatMessage) -> Bitmap? = { null },
-    onLoadChatAudioFile: suspend (ChatMessage, File) -> File? = { _, _ -> null }
+    onLoadChatAudioFile: suspend (ChatMessage, File) -> File? = { _, _ -> null },
+    hasMoreMessages: Boolean = false,
+    onLoadMoreMessages: () -> Unit = {},
+    wallpaperPath: String? = null,
+    onSetWallpaper: (String?) -> Unit = {},
+    onToggleReaction: (String, String) -> Unit = { _, _ -> }
 ) {
     val palette = MomentaColors.current
     val context = LocalContext.current
@@ -150,9 +171,12 @@ fun ConversationScreen(
     var reportReason by remember { mutableStateOf("") }
     var showSafetyDialog by remember { mutableStateOf(false) }
     var verificationInfo by remember { mutableStateOf<PeerVerificationInfo?>(null) }
+    var activeReactionMsgId by remember(conversation?.id) { mutableStateOf<String?>(null) }
     var hasInitialScrollDone by remember(conversation?.id) { mutableStateOf(false) }
     var lastSeenMessageCount by remember(conversation?.id) { mutableIntStateOf(0) }
+    var lastLatestMsgId by remember(conversation?.id) { mutableStateOf("") }
     var forceScrollToLatest by remember { mutableStateOf(false) }
+    val reactionEmojis = remember { listOf("❤️", "👍", "😂", "😮", "🙏") }
 
     val listState = rememberLazyListState()
     val audioRecorder = remember(context) { ChatAudioRecorder(context) }
@@ -230,6 +254,69 @@ fun ConversationScreen(
         }
     }
 
+    val wallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        val convId = conversation?.id?.takeIf { it.isNotBlank() } ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            val previousPath = wallpaperPath
+            val updatedToast = context.getString(R.string.chat_wallpaper_updated)
+            scope.launch(Dispatchers.IO) {
+                val savedFile = runCatching {
+                    val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, boundsOpts)
+                    }
+                    val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                    var sampleSize = 1
+                    while (maxDim / sampleSize > 1600) {
+                        sampleSize *= 2
+                    }
+                    val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                    val bmp = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, decodeOpts)
+                    } ?: error("Decode failed")
+
+                    val dir = File(context.filesDir, "chat_wallpapers").apply { mkdirs() }
+                    val outFile = File(dir, "bg_${convId}_${System.currentTimeMillis()}.jpg")
+                    FileOutputStream(outFile).use { fos ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 85, fos)
+                    }
+                    bmp.recycle()
+                    if (!previousPath.isNullOrBlank()) {
+                        val oldFile = File(previousPath)
+                        if (oldFile.parentFile?.name == "chat_wallpapers" && oldFile.absolutePath != outFile.absolutePath) {
+                            oldFile.delete()
+                        }
+                    }
+                    outFile
+                }.getOrNull()
+
+                if (savedFile != null) {
+                    withContext(Dispatchers.Main) {
+                        onSetWallpaper(savedFile.absolutePath)
+                        Toast.makeText(context, updatedToast, Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    withContext(Dispatchers.Main) {
+                        mediaHint = if (isArabic) "تعذّر حفظ خلفية المحادثة." else "Could not save chat wallpaper."
+                    }
+                }
+            }
+        }
+    }
+
+    val wallpaperBitmap by produceState<Bitmap?>(initialValue = null, key1 = wallpaperPath) {
+        value = if (wallpaperPath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) {
+                val f = File(wallpaperPath)
+                if (f.exists()) runCatching { BitmapFactory.decodeFile(f.absolutePath) }.getOrNull() else null
+            }
+        }
+    }
+
     val resolvedTitle = remember(conversation, currentUserId) {
         if (conversation == null) {
             if (isArabic) "محادثة" else "Conversation"
@@ -268,17 +355,23 @@ fun ConversationScreen(
         }
     }
 
-    // Smart auto-scroll: preserve scroll position when reading older messages
+    // Smart auto-scroll: preserve scroll position when loading older messages or reading above
+    val listHeaderOffset = if (hasMoreMessages) 1 else 0
+    val latestListIndex = (listHeaderOffset + messages.lastIndex).coerceAtLeast(0)
     LaunchedEffect(conversation?.id, messages.size, forceScrollToLatest) {
         if (messages.isEmpty()) return@LaunchedEffect
+        val currentLatestId = messages.last().let { it.clientMessageId.ifBlank { it.id } }
         val latestIsMine = messages.last().senderId == currentUserId
-        val shouldScroll = !hasInitialScrollDone || forceScrollToLatest || isNearBottom || latestIsMine
+        val shouldScroll = !hasInitialScrollDone ||
+            forceScrollToLatest ||
+            ((isNearBottom || latestIsMine) && currentLatestId != lastLatestMsgId)
+        lastLatestMsgId = currentLatestId
         if (shouldScroll) {
             if (!hasInitialScrollDone) {
-                listState.scrollToItem(messages.lastIndex)
+                listState.scrollToItem(latestListIndex)
                 hasInitialScrollDone = true
             } else {
-                listState.animateScrollToItem(messages.lastIndex)
+                listState.animateScrollToItem(latestListIndex)
             }
             lastSeenMessageCount = messages.size
             forceScrollToLatest = false
@@ -399,7 +492,7 @@ fun ConversationScreen(
                     }
                 }
 
-                if (otherPeerId != null) {
+                if (conversation != null) {
                     Box {
                         IconButton(
                             onClick = { showMenu = true },
@@ -412,42 +505,74 @@ fun ConversationScreen(
                             onDismissRequest = { showMenu = false },
                             modifier = Modifier.background(palette.elevatedSurface)
                         ) {
-                            if (isEncryptedChat) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.chat_wallpaper_set), color = palette.primaryText) },
+                                leadingIcon = { Icon(Icons.Outlined.Wallpaper, contentDescription = null, tint = palette.mutedPurple) },
+                                onClick = {
+                                    showMenu = false
+                                    try {
+                                        wallpaperPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    } catch (_: Exception) {
+                                        mediaHint = if (isArabic) "تعذّر فتح معرض الصور." else "Could not open photo picker."
+                                    }
+                                }
+                            )
+                            if (!wallpaperPath.isNullOrBlank()) {
+                                val removedToast = stringResource(R.string.chat_wallpaper_removed)
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.e2ee_safety_number_title), color = palette.primaryText) },
-                                    leadingIcon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = palette.success) },
+                                    text = { Text(stringResource(R.string.chat_wallpaper_remove), color = palette.danger) },
+                                    leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = palette.danger) },
                                     onClick = {
                                         showMenu = false
-                                        onLoadPeerVerification(otherPeerId) { verificationInfo = it }
-                                        showSafetyDialog = true
+                                        val oldPath = wallpaperPath
+                                        onSetWallpaper(null)
+                                        scope.launch(Dispatchers.IO) {
+                                            runCatching { File(oldPath).delete() }
+                                        }
+                                        Toast.makeText(context, removedToast, Toast.LENGTH_SHORT).show()
                                     }
                                 )
                             }
-                            DropdownMenuItem(
-                                text = { Text(if (isArabic) "الإبلاغ" else "Report", color = palette.primaryText) },
-                                leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = palette.secondaryText) },
-                                onClick = {
-                                    showMenu = false
-                                    showReportDialog = true
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (isPeerBlocked) {
-                                            stringResource(R.string.action_unblock_user)
-                                        } else {
-                                            stringResource(R.string.action_block_user)
-                                        },
-                                        color = palette.primaryText
+                            if (otherPeerId != null) {
+                                if (isEncryptedChat) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.e2ee_safety_number_title), color = palette.primaryText) },
+                                        leadingIcon = { Icon(Icons.Outlined.VerifiedUser, contentDescription = null, tint = palette.success) },
+                                        onClick = {
+                                            showMenu = false
+                                            onLoadPeerVerification(otherPeerId) { verificationInfo = it }
+                                            showSafetyDialog = true
+                                        }
                                     )
-                                },
-                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = if (isPeerBlocked) palette.success else palette.secondaryText) },
-                                onClick = {
-                                    showMenu = false
-                                    if (isPeerBlocked) onUnblockUser(otherPeerId) else onBlockUser(otherPeerId)
                                 }
-                            )
+                                DropdownMenuItem(
+                                    text = { Text(if (isArabic) "الإبلاغ" else "Report", color = palette.primaryText) },
+                                    leadingIcon = { Icon(Icons.Outlined.Flag, contentDescription = null, tint = palette.secondaryText) },
+                                    onClick = {
+                                        showMenu = false
+                                        showReportDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (isPeerBlocked) {
+                                                stringResource(R.string.action_unblock_user)
+                                            } else {
+                                                stringResource(R.string.action_block_user)
+                                            },
+                                            color = palette.primaryText
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = if (isPeerBlocked) palette.success else palette.secondaryText) },
+                                    onClick = {
+                                        showMenu = false
+                                        if (isPeerBlocked) onUnblockUser(otherPeerId) else onBlockUser(otherPeerId)
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -484,183 +609,312 @@ fun ConversationScreen(
                 }
             }
 
-            when {
-                isLoading && messages.isEmpty() -> {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp)
-                    }
-                }
-                !errorMessage.isNullOrBlank() && messages.isEmpty() -> {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth().padding(20.dp)) {
-                        EditorialErrorBanner(
-                            message = errorMessage,
-                            retryLabel = stringResource(R.string.action_retry),
-                            onRetry = onRetry
-                        )
-                    }
-                }
-                messages.isEmpty() -> {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        EditorialEmptyState(
-                            icon = Icons.Outlined.ChatBubbleOutline,
-                            title = if (isArabic) "ابدأ الحوار" else "Start the conversation",
-                            subtitle = if (isArabic) "أرسل رسالة أو شارك لحظة أو أثرًا متتابعًا." else "Send a note or share a living Moment or Ripple."
-                        )
-                    }
-                }
-                else -> {
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val bmp = wallpaperBitmap
+                if (bmp != null) {
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
-                    ) {
-                        items(messages, key = { it.clientMessageId.ifBlank { it.id } }) { msg ->
-                            val isMine = msg.senderId == currentUserId
-                            val readByOthers = conversation != null && msg.readByUids.any { it != currentUserId }
-                            val isFailed = msg.deliveryStatus == MessageDeliveryStatus.FAILED
-                            val isSending = msg.deliveryStatus == MessageDeliveryStatus.SENDING
-                            val bubbleColor = when {
-                                isFailed -> palette.danger.copy(alpha = 0.14f)
-                                isMine -> palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.55f else 0.18f)
-                                else -> palette.surface
-                            }
-                            val bubbleBorder = when {
-                                isFailed -> palette.danger.copy(alpha = 0.6f)
-                                isMine -> palette.mutedPurple.copy(alpha = 0.45f)
-                                else -> palette.border
-                            }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(palette.background.copy(alpha = if (palette.isDark) 0.72f else 0.78f))
+                    )
+                }
 
-                            Box(
-                                contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
-                                modifier = Modifier.fillMaxWidth()
+                when {
+                    isLoading && messages.isEmpty() -> {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp)
+                        }
+                    }
+                    !errorMessage.isNullOrBlank() && messages.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize().padding(20.dp)) {
+                            EditorialErrorBanner(
+                                message = errorMessage,
+                                retryLabel = stringResource(R.string.action_retry),
+                                onRetry = onRetry
+                            )
+                        }
+                    }
+                    messages.isEmpty() -> {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            EditorialEmptyState(
+                                icon = Icons.Outlined.ChatBubbleOutline,
+                                title = if (isArabic) "ابدأ الحوار" else "Start the conversation",
+                                subtitle = if (isArabic) "أرسل رسالة أو شارك لحظة أو أثرًا متتابعًا." else "Send a note or share a living Moment or Ripple."
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                state = listState,
+                                contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(
-                                        topStart = 16.dp,
-                                        topEnd = 16.dp,
-                                        bottomStart = if (isMine) 16.dp else 4.dp,
-                                        bottomEnd = if (isMine) 4.dp else 16.dp
-                                    ),
-                                    color = bubbleColor,
-                                    border = BorderStroke(1.dp, bubbleBorder),
-                                    modifier = Modifier
-                                        .widthIn(max = 320.dp)
-                                        .let { mod ->
-                                            if (isFailed) mod.clickable { onRetryMessage(msg) } else mod
-                                        }
-                                        .testTag("chat_msg_${msg.clientMessageId.ifBlank { msg.id }}")
-                                ) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier.padding(12.dp)
+                                if (hasMoreMessages) {
+                                    item(key = "chat_load_older_messages") {
+                                        ShowMoreArrowButton(
+                                            label = if (isArabic) "عرض الرسائل الأقدم" else stringResource(R.string.action_load_older_messages),
+                                            loadUpward = true,
+                                            onClick = onLoadMoreMessages,
+                                            testTag = "chat_load_older_btn"
+                                        )
+                                    }
+                                }
+                                items(messages, key = { it.clientMessageId.ifBlank { it.id } }) { msg ->
+                                    val isMine = msg.senderId == currentUserId
+                                    val readByOthers = conversation != null && msg.readByUids.any { it != currentUserId }
+                                    val isFailed = msg.deliveryStatus == MessageDeliveryStatus.FAILED
+                                    val isSending = msg.deliveryStatus == MessageDeliveryStatus.SENDING
+                                    val canReact = msg.deliveryStatus == MessageDeliveryStatus.SENT && msg.id.isNotBlank() && !isFailed
+                                    val showReactionBar = canReact && activeReactionMsgId == msg.id
+                                    val groupedReactions = remember(msg.reactions) {
+                                        msg.reactions.values
+                                            .filter { it.isNotBlank() }
+                                            .groupingBy { it }
+                                            .eachCount()
+                                            .entries
+                                            .sortedByDescending { it.value }
+                                    }
+                                    val bubbleColor = when {
+                                        isFailed -> palette.danger.copy(alpha = 0.14f)
+                                        isMine -> palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.55f else 0.18f)
+                                        else -> palette.surface
+                                    }
+                                    val bubbleBorder = when {
+                                        isFailed -> palette.danger.copy(alpha = 0.6f)
+                                        isMine -> palette.mutedPurple.copy(alpha = 0.45f)
+                                        else -> palette.border
+                                    }
+
+                                    Box(
+                                        contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        if (!isMine && (conversation?.isGroupConversation == true || msg.senderName.isNotBlank())) {
-                                            Text(
-                                                text = msg.senderName.ifBlank { "Member" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = palette.neutralAccent
-                                            )
-                                        }
-                                        if (msg.hasSharedMoment) {
-                                            SharedMomentBubble(
-                                                message = msg,
-                                                isArabic = isArabic,
-                                                onOpen = { onOpenMoment(msg.sharedMomentId) }
-                                            )
-                                        }
-                                        if (msg.isImageMessage && !msg.decryptError && msg.hasMediaAttachment) {
-                                            ChatImageBubble(
-                                                message = msg,
-                                                isArabic = isArabic,
-                                                isSending = isSending,
-                                                onLoadImageBitmap = onLoadChatImageBitmap,
-                                                onOpenFullscreen = { bmp ->
-                                                    viewerData = MomentImageViewerData(
-                                                        imageKey = msg.mediaId.ifBlank { msg.localMediaUri },
-                                                        title = msg.senderName.ifBlank { resolvedTitle },
-                                                        subtitle = msg.body,
-                                                        badge = if (msg.encrypted) "E2EE" else "",
-                                                        bitmapOverride = bmp
-                                                    )
-                                                }
-                                            )
-                                        }
-                                        if (msg.isAudioMessage && !msg.decryptError && msg.hasMediaAttachment) {
-                                            ChatAudioBubble(
-                                                message = msg,
-                                                isArabic = isArabic,
-                                                isSending = isSending,
-                                                playbackState = playbackState,
-                                                onLoadAudioFile = onLoadChatAudioFile,
-                                                onTogglePlay = { k, path -> audioPlayer.togglePlay(k, path) }
-                                            )
-                                        }
-                                        when {
-                                            msg.decryptError -> {
-                                                Row(
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                ) {
-                                                    Icon(Icons.Outlined.Lock, contentDescription = null, tint = palette.warning, modifier = Modifier.size(14.dp))
-                                                    Text(
-                                                        text = stringResource(R.string.e2ee_decrypt_error),
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = palette.secondaryText
-                                                    )
-                                                }
-                                            }
-                                            msg.body.isNotBlank() -> {
-                                                Text(
-                                                    text = msg.body,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = palette.primaryText
-                                                )
-                                            }
-                                        }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        Column(
+                                            horizontalAlignment = if (isMine) Alignment.End else Alignment.Start,
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            when {
-                                                isFailed -> {
-                                                    Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(14.dp))
-                                                    Text(
-                                                        text = stringResource(R.string.chat_status_failed),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.danger
-                                                    )
+                                            if (showReactionBar) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(20.dp),
+                                                    color = palette.elevatedSurface,
+                                                    border = BorderStroke(1.dp, palette.mutedPurple.copy(alpha = 0.45f)),
+                                                    shadowElevation = 4.dp,
+                                                    modifier = Modifier.testTag("chat_reaction_picker_${msg.id}")
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    ) {
+                                                        reactionEmojis.forEach { emoji ->
+                                                            val isSelected = msg.reactions[currentUserId] == emoji
+                                                            Box(
+                                                                contentAlignment = Alignment.Center,
+                                                                modifier = Modifier
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .clip(RoundedCornerShape(14.dp))
+                                                                    .background(
+                                                                        if (isSelected) palette.mutedPurple.copy(alpha = 0.25f)
+                                                                        else androidx.compose.ui.graphics.Color.Transparent
+                                                                    )
+                                                                    .clickable {
+                                                                        onToggleReaction(msg.id, emoji)
+                                                                        activeReactionMsgId = null
+                                                                    }
+                                                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                            ) {
+                                                                Text(
+                                                                    text = emoji,
+                                                                    style = MaterialTheme.typography.titleMedium
+                                                                )
+                                                            }
+                                                        }
+                                                    }
                                                 }
-                                                isSending -> {
-                                                    Icon(Icons.Outlined.Schedule, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(13.dp))
-                                                    Text(
-                                                        text = stringResource(R.string.chat_status_sending),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.secondaryText
-                                                    )
-                                                }
-                                                else -> {
-                                                    if (msg.encrypted) {
-                                                        Icon(
-                                                            imageVector = Icons.Outlined.Lock,
-                                                            contentDescription = stringResource(R.string.e2ee_badge),
-                                                            tint = if (msg.keyChangedWarning) palette.warning else palette.success,
-                                                            modifier = Modifier.size(11.dp)
+                                            }
+
+                                            Surface(
+                                                shape = RoundedCornerShape(
+                                                    topStart = 16.dp,
+                                                    topEnd = 16.dp,
+                                                    bottomStart = if (isMine) 16.dp else 4.dp,
+                                                    bottomEnd = if (isMine) 4.dp else 16.dp
+                                                ),
+                                                color = bubbleColor,
+                                                border = BorderStroke(1.dp, bubbleBorder),
+                                                modifier = Modifier
+                                                    .widthIn(max = 320.dp)
+                                                    .let { mod ->
+                                                        when {
+                                                            isFailed -> mod.clickable { onRetryMessage(msg) }
+                                                            canReact -> mod.clickable {
+                                                                activeReactionMsgId = if (activeReactionMsgId == msg.id) null else msg.id
+                                                            }
+                                                            else -> mod
+                                                        }
+                                                    }
+                                                    .testTag("chat_msg_${msg.clientMessageId.ifBlank { msg.id }}")
+                                            ) {
+                                                Column(
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                    modifier = Modifier.padding(12.dp)
+                                                ) {
+                                                    if (!isMine && (conversation?.isGroupConversation == true || msg.senderName.isNotBlank())) {
+                                                        Text(
+                                                            text = msg.senderName.ifBlank { "Member" },
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = palette.neutralAccent
                                                         )
                                                     }
-                                                    Text(
-                                                        text = formatRelativeMomentTime(msg.createdAt?.toDate()?.time ?: 0L, isArabic),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.secondaryText
-                                                    )
-                                                    if (isMine) {
-                                                        Icon(
-                                                            imageVector = if (readByOthers) Icons.Outlined.DoneAll else Icons.Outlined.Done,
-                                                            contentDescription = if (readByOthers) "Read" else "Sent",
-                                                            tint = if (readByOthers) palette.mutedPurple else palette.secondaryText,
-                                                            modifier = Modifier.size(14.dp)
+                                                    if (msg.hasSharedMoment) {
+                                                        SharedMomentBubble(
+                                                            message = msg,
+                                                            isArabic = isArabic,
+                                                            onOpen = { onOpenMoment(msg.sharedMomentId) }
                                                         )
+                                                    }
+                                                    if (msg.isImageMessage && !msg.decryptError && msg.hasMediaAttachment) {
+                                                        ChatImageBubble(
+                                                            message = msg,
+                                                            isArabic = isArabic,
+                                                            isSending = isSending,
+                                                            onLoadImageBitmap = onLoadChatImageBitmap,
+                                                            onOpenFullscreen = { bmp ->
+                                                                viewerData = MomentImageViewerData(
+                                                                    imageKey = msg.mediaId.ifBlank { msg.localMediaUri },
+                                                                    title = msg.senderName.ifBlank { resolvedTitle },
+                                                                    subtitle = msg.body,
+                                                                    badge = if (msg.encrypted) "E2EE" else "",
+                                                                    bitmapOverride = bmp
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                    if (msg.isAudioMessage && !msg.decryptError && msg.hasMediaAttachment) {
+                                                        ChatAudioBubble(
+                                                            message = msg,
+                                                            isArabic = isArabic,
+                                                            isSending = isSending,
+                                                            playbackState = playbackState,
+                                                            onLoadAudioFile = onLoadChatAudioFile,
+                                                            onTogglePlay = { k, path -> audioPlayer.togglePlay(k, path) }
+                                                        )
+                                                    }
+                                                    when {
+                                                        msg.decryptError -> {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                            ) {
+                                                                Icon(Icons.Outlined.Lock, contentDescription = null, tint = palette.warning, modifier = Modifier.size(14.dp))
+                                                                Text(
+                                                                    text = stringResource(R.string.e2ee_decrypt_error),
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = palette.secondaryText
+                                                                )
+                                                            }
+                                                        }
+                                                        msg.body.isNotBlank() -> {
+                                                            Text(
+                                                                text = msg.body,
+                                                                style = MaterialTheme.typography.bodyMedium,
+                                                                color = palette.primaryText
+                                                            )
+                                                        }
+                                                    }
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        when {
+                                                            isFailed -> {
+                                                                Icon(Icons.Outlined.ErrorOutline, contentDescription = null, tint = palette.danger, modifier = Modifier.size(14.dp))
+                                                                Text(
+                                                                    text = stringResource(R.string.chat_status_failed),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = palette.danger
+                                                                )
+                                                            }
+                                                            isSending -> {
+                                                                Icon(Icons.Outlined.Schedule, contentDescription = null, tint = palette.secondaryText, modifier = Modifier.size(13.dp))
+                                                                Text(
+                                                                    text = stringResource(R.string.chat_status_sending),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = palette.secondaryText
+                                                                )
+                                                            }
+                                                            else -> {
+                                                                if (msg.encrypted) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Outlined.Lock,
+                                                                        contentDescription = stringResource(R.string.e2ee_badge),
+                                                                        tint = if (msg.keyChangedWarning) palette.warning else palette.success,
+                                                                        modifier = Modifier.size(11.dp)
+                                                                    )
+                                                                }
+                                                                Text(
+                                                                    text = formatRelativeMomentTime(msg.createdAt?.toDate()?.time ?: 0L, isArabic),
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = palette.secondaryText
+                                                                )
+                                                                if (isMine) {
+                                                                    Icon(
+                                                                        imageVector = if (readByOthers) Icons.Outlined.DoneAll else Icons.Outlined.Done,
+                                                                        contentDescription = if (readByOthers) "Read" else "Sent",
+                                                                        tint = if (readByOthers) palette.mutedPurple else palette.secondaryText,
+                                                                        modifier = Modifier.size(14.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            if (groupedReactions.isNotEmpty()) {
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    groupedReactions.forEach { (emoji, count) ->
+                                                        val reactedByMe = msg.reactions[currentUserId] == emoji
+                                                        Surface(
+                                                            shape = RoundedCornerShape(12.dp),
+                                                            color = if (reactedByMe) palette.mutedPurple.copy(alpha = 0.22f) else palette.elevatedSurface,
+                                                            border = BorderStroke(
+                                                                width = 1.dp,
+                                                                color = if (reactedByMe) palette.mutedPurple else palette.border
+                                                            ),
+                                                            modifier = Modifier
+                                                                .minimumInteractiveComponentSize()
+                                                                .clip(RoundedCornerShape(12.dp))
+                                                                .clickable {
+                                                                    if (msg.id.isNotBlank()) onToggleReaction(msg.id, emoji)
+                                                                }
+                                                        ) {
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            ) {
+                                                                Text(emoji, style = MaterialTheme.typography.labelMedium)
+                                                                if (count > 1) {
+                                                                    Text(
+                                                                        text = count.toString(),
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = if (reactedByMe) palette.mutedPurple else palette.secondaryText
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -668,46 +922,45 @@ fun ConversationScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-                    if (!isNearBottom && messages.isNotEmpty()) {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = palette.elevatedSurface,
-                            border = BorderStroke(1.dp, if (hasNewWhileScrolledUp) palette.mutedPurple else palette.border),
-                            shadowElevation = 4.dp,
-                            onClick = {
-                                scope.launch {
-                                    forceScrollToLatest = true
-                                    listState.animateScrollToItem(messages.lastIndex)
-                                }
-                            },
-                            modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(12.dp)
-                                .testTag("chat_jump_latest_btn")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ArrowDownward,
-                                    contentDescription = if (isArabic) "أحدث الرسائل" else "Jump to latest",
-                                    tint = palette.primaryText,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                if (hasNewWhileScrolledUp) {
-                                    Text(
-                                        text = if (isArabic) "جديد" else "New",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = palette.mutedPurple
-                                    )
+                            if (!isNearBottom && messages.isNotEmpty()) {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = palette.elevatedSurface,
+                                    border = BorderStroke(1.dp, if (hasNewWhileScrolledUp) palette.mutedPurple else palette.border),
+                                    shadowElevation = 4.dp,
+                                    onClick = {
+                                        scope.launch {
+                                            forceScrollToLatest = true
+                                            listState.animateScrollToItem(latestListIndex)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(12.dp)
+                                        .testTag("chat_jump_latest_btn")
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.ArrowDownward,
+                                            contentDescription = if (isArabic) "أحدث الرسائل" else "Jump to latest",
+                                            tint = palette.primaryText,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        if (hasNewWhileScrolledUp) {
+                                            Text(
+                                                text = if (isArabic) "جديد" else "New",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = palette.mutedPurple
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
                     }
                 }
             }

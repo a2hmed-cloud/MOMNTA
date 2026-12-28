@@ -131,8 +131,26 @@ export async function POST(request: NextRequest) {
       .doc(recipientId)
       .collection("notifications")
       .doc(notificationId);
+    const blockEdgeA = db.collection("blocks").doc(`${callerUid}_${recipientId}`);
+    const blockEdgeB = db.collection("blocks").doc(`${recipientId}_${callerUid}`);
+    const privInfoRef = db.collection("users").doc(recipientId).collection("private").doc("info");
+    const prefsRef = db
+      .collection("users")
+      .doc(recipientId)
+      .collection("private")
+      .doc("notificationPrefs");
+    const tokensRef = db.collection("users").doc(recipientId).collection("fcmTokens");
 
-    const notifSnap = await notifRef.get();
+    const [notifSnap, blockSnapA, blockSnapB, privSnap, prefsSnap, tokenSnap] =
+      await Promise.all([
+        notifRef.get(),
+        blockEdgeA.get(),
+        blockEdgeB.get(),
+        privInfoRef.get(),
+        prefsRef.get(),
+        tokensRef.get(),
+      ]);
+
     if (!notifSnap.exists) {
       return NextResponse.json(
         { ok: false, error: "notification_not_found" },
@@ -154,25 +172,6 @@ export async function POST(request: NextRequest) {
         { status: 200, headers: NO_STORE_HEADERS }
       );
     }
-
-    // Check bidirectional block, recipient global push toggle, and category preferences in parallel
-    const blockEdgeA = db.collection("blocks").doc(`${callerUid}_${recipientId}`);
-    const blockEdgeB = db.collection("blocks").doc(`${recipientId}_${callerUid}`);
-    const privInfoRef = db.collection("users").doc(recipientId).collection("private").doc("info");
-    const prefsRef = db
-      .collection("users")
-      .doc(recipientId)
-      .collection("private")
-      .doc("notificationPrefs");
-    const tokensRef = db.collection("users").doc(recipientId).collection("fcmTokens");
-
-    const [blockSnapA, blockSnapB, privSnap, prefsSnap, tokenSnap] = await Promise.all([
-      blockEdgeA.get(),
-      blockEdgeB.get(),
-      privInfoRef.get(),
-      prefsRef.get(),
-      tokensRef.get(),
-    ]);
 
     if (blockSnapA.exists || blockSnapB.exists) {
       return NextResponse.json(
@@ -259,34 +258,51 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const derivedMessageId =
+      typeof notif.messageId === "string" && notif.messageId.trim()
+        ? notif.messageId.trim()
+        : typeof notif.dedupKey === "string" && notif.dedupKey.startsWith("msg_")
+          ? notif.dedupKey.slice(4)
+          : "";
+
     const basePayload = buildSafeNotificationPayload({
       kind: notif.kind,
       title: notif.title,
       body: notif.body,
       targetId,
       isPublicTarget,
+      actorName: notif.actorName,
+      messageId: derivedMessageId,
+      encrypted: notif.encrypted,
     });
     const groupKey = typeof notif.groupKey === "string" ? notif.groupKey.slice(0, 128) : "";
+
+    // For MESSAGE pushes, send high-priority data-only so Android always invokes
+    // MomentaMessagingService.onMessageReceived() to decrypt E2EE ciphertext locally
+    // and attach interactive Reply / Make-it-seen / React actions even in background.
+    const androidConfig =
+      basePayload.kind === "MESSAGE"
+        ? { priority: "high" as const }
+        : {
+            priority: "high" as const,
+            notification: {
+              channelId: basePayload.channelId,
+              title: basePayload.title,
+              body: basePayload.body,
+              icon: "ic_stat_momenta",
+              visibility: "private" as const,
+              tag: groupKey || undefined,
+            },
+          };
 
     const response = await messaging.sendEachForMulticast({
       tokens,
       data: {
         ...basePayload,
+        notificationId,
         groupKey,
       },
-      android: {
-        priority: "high",
-        notification: {
-          channelId: basePayload.channelId,
-          title: basePayload.title,
-          body: basePayload.body,
-          icon: "ic_stat_momenta",
-          visibility: "private",
-          tag: basePayload.conversationId
-            ? `conv_${basePayload.conversationId}`
-            : groupKey || undefined,
-        },
-      },
+      android: androidConfig,
     });
 
     console.info("[momenta-gateway] FCM dispatch completed", {

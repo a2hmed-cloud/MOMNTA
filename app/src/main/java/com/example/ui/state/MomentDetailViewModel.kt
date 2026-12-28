@@ -54,21 +54,35 @@ class MomentDetailViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
 
-    val contributions: StateFlow<List<Contribution>> = container.momentRepository
-        .observeContributions(momentId)
+    private val _contributionsPageSize = MutableStateFlow(10L)
+    val contributionsPageSize: StateFlow<Long> = _contributionsPageSize.asStateFlow()
+
+    private val _eventsPageSize = MutableStateFlow(10L)
+    val eventsPageSize: StateFlow<Long> = _eventsPageSize.asStateFlow()
+
+    val contributions: StateFlow<List<Contribution>> = _contributionsPageSize
+        .flatMapLatest { limit -> container.momentRepository.observeContributions(momentId, limit) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val events: StateFlow<List<MomentEvent>> = container.momentRepository
-        .observeEvents(momentId)
+    val events: StateFlow<List<MomentEvent>> = _eventsPageSize
+        .flatMapLatest { limit -> container.momentRepository.observeEvents(momentId, limit) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun loadMoreContributions() {
+        _contributionsPageSize.value = (_contributionsPageSize.value + 10L).coerceAtMost(200L)
+    }
+
+    fun loadMoreEvents() {
+        _eventsPageSize.value = (_eventsPageSize.value + 10L).coerceAtMost(150L)
+    }
 
     val rippleBranches: StateFlow<List<Moment>> = container.momentRepository
         .observeRippleBranches(momentId)

@@ -46,10 +46,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class MomentaViewModel(
     val currentUserId: String,
     private val container: MomentaContainer
@@ -73,6 +76,21 @@ class MomentaViewModel(
     /** Transient local queue of SENDING / FAILED chat messages keyed by conversationId for safe retry. */
     private val _pendingChatMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     val pendingChatMessages: StateFlow<Map<String, List<ChatMessage>>> = _pendingChatMessages.asStateFlow()
+
+    private val _publicMomentsPageSize = MutableStateFlow(12L)
+    val publicMomentsPageSize: StateFlow<Long> = _publicMomentsPageSize.asStateFlow()
+
+    private val _myMomentsPageSize = MutableStateFlow(15L)
+    val myMomentsPageSize: StateFlow<Long> = _myMomentsPageSize.asStateFlow()
+
+    private val _notificationsPageSize = MutableStateFlow(15L)
+    val notificationsPageSize: StateFlow<Long> = _notificationsPageSize.asStateFlow()
+
+    private val _directoryPageSize = MutableStateFlow(15L)
+    val directoryPageSize: StateFlow<Long> = _directoryPageSize.asStateFlow()
+
+    private val _messagePageSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val messagePageSizes: StateFlow<Map<String, Long>> = _messagePageSizes.asStateFlow()
 
     init {
         // Publish this device's PUBLIC E2EE bundle (never private keys) once signed in.
@@ -100,8 +118,8 @@ class MomentaViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), null)
 
-    val publicMomentsState: StateFlow<UiState<List<Moment>>> = container.momentRepository
-        .observePublicMoments()
+    val publicMomentsState: StateFlow<UiState<List<Moment>>> = _publicMomentsPageSize
+        .flatMapLatest { limit -> container.momentRepository.observePublicMoments(limit) }
         .map<List<Moment>, UiState<List<Moment>>> { UiState.Success(it) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
@@ -109,8 +127,8 @@ class MomentaViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
 
-    val myMomentsState: StateFlow<UiState<List<Moment>>> = container.momentRepository
-        .observeMyMoments(currentUserId)
+    val myMomentsState: StateFlow<UiState<List<Moment>>> = _myMomentsPageSize
+        .flatMapLatest { limit -> container.momentRepository.observeMyMoments(currentUserId, limit) }
         .map<List<Moment>, UiState<List<Moment>>> { UiState.Success(it) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
@@ -126,8 +144,8 @@ class MomentaViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val notifications: StateFlow<List<AppNotification>> = container.profileRepository
-        .observeNotifications(currentUserId)
+    val notifications: StateFlow<List<AppNotification>> = _notificationsPageSize
+        .flatMapLatest { limit -> container.profileRepository.observeNotifications(currentUserId, limit) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
@@ -163,8 +181,8 @@ class MomentaViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
-    val directoryProfiles: StateFlow<List<UserProfile>> = container.profileRepository
-        .observeDirectoryProfiles()
+    val directoryProfiles: StateFlow<List<UserProfile>> = _directoryPageSize
+        .flatMapLatest { limit -> container.profileRepository.observeDirectoryProfiles(limit) }
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
@@ -246,6 +264,31 @@ class MomentaViewModel(
     fun setExploreTypeFilter(type: MomentType?) { _exploreTypeFilter.value = type }
     fun clearFeedback() { _feedbackMessage.value = null }
     fun clearAiSuggestion() { _aiSuggestionState.value = null }
+
+    fun loadMorePublicMoments() {
+        _publicMomentsPageSize.value = (_publicMomentsPageSize.value + 12L).coerceAtMost(200L)
+    }
+
+    fun loadMoreMyMoments() {
+        _myMomentsPageSize.value = (_myMomentsPageSize.value + 15L).coerceAtMost(200L)
+    }
+
+    fun loadMoreNotifications() {
+        _notificationsPageSize.value = (_notificationsPageSize.value + 15L).coerceAtMost(200L)
+    }
+
+    fun loadMoreDirectoryProfiles() {
+        _directoryPageSize.value = (_directoryPageSize.value + 15L).coerceAtMost(200L)
+    }
+
+    fun loadMoreMessages(conversationId: String) {
+        if (conversationId.isBlank()) return
+        val current = _messagePageSizes.value[conversationId] ?: 20L
+        _messagePageSizes.value = _messagePageSizes.value + (conversationId to (current + 25L).coerceAtMost(400L))
+    }
+
+    fun currentMessagePageSize(conversationId: String): Long =
+        _messagePageSizes.value[conversationId] ?: 20L
 
     fun setLanguageMode(mode: AppLanguageMode) {
         viewModelScope.launch {
@@ -773,7 +816,28 @@ class MomentaViewModel(
     }
 
     fun observeMessages(conversationId: String) =
-        container.socialRepository.observeMessages(conversationId, currentUserId)
+        _messagePageSizes
+            .map { it[conversationId] ?: 20L }
+            .distinctUntilChanged()
+            .flatMapLatest { limit ->
+                container.socialRepository.observeMessages(conversationId, currentUserId, limit)
+            }
+
+    fun toggleMessageReaction(conversationId: String, messageId: String, emoji: String) {
+        viewModelScope.launch {
+            container.socialRepository.toggleMessageReaction(conversationId, messageId, emoji)
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not update reaction." }
+        }
+    }
+
+    fun observeChatWallpaper(conversationId: String) =
+        container.preferences.observeChatWallpaper(currentUserId, conversationId)
+
+    fun setChatWallpaper(conversationId: String, filePath: String?) {
+        viewModelScope.launch {
+            container.preferences.setChatWallpaper(currentUserId, conversationId, filePath)
+        }
+    }
 
     companion object {
         fun factory(userId: String, container: MomentaContainer): ViewModelProvider.Factory =

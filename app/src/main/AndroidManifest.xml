@@ -73,6 +73,10 @@
         </service>
 
         <receiver
+            android:name=".core.firebase.MomentaNotificationActionReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".core.update.UpdateInstallResultReceiver"
             android:exported="false" />
 

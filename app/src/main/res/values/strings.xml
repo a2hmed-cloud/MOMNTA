@@ -148,4 +148,26 @@
     <string name="notif_channel_messages_name">Messages</string>
     <string name="notif_channel_moments_name">Living Moments</string>
     <string name="notif_redacted_body">You have a new private update in MOMENTA.</string>
+
+    <!-- Interactive Notifications, Reactions, Wallpaper & Pagination -->
+    <string name="notif_action_reply">Reply</string>
+    <string name="notif_action_mark_seen">Mark as read</string>
+    <string name="notif_action_react_like">Like ❤️</string>
+    <string name="notif_reply_hint">Reply to message…</string>
+    <string name="notif_replied_confirmation">Replied</string>
+    <string name="notif_seen_confirmation">Marked as read</string>
+    <string name="notif_liked_confirmation">Liked with ❤️</string>
+    <string name="notif_new_message_generic">New message</string>
+    <string name="notif_media_photo">Photo</string>
+    <string name="notif_media_voice">Voice note</string>
+    <string name="notif_shared_moment">Shared a Moment</string>
+
+    <string name="chat_react_action">React</string>
+    <string name="chat_reaction_picker_desc">Choose a reaction</string>
+    <string name="chat_wallpaper_set">Set chat wallpaper</string>
+    <string name="chat_wallpaper_remove">Remove wallpaper</string>
+    <string name="chat_wallpaper_updated">Chat wallpaper updated</string>
+    <string name="chat_wallpaper_removed">Chat wallpaper removed</string>
+    <string name="action_load_older_messages">Load older messages</string>
+    <string name="action_show_more">Show more</string>
 </resources>

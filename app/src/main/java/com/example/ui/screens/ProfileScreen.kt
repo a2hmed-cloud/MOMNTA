@@ -40,12 +40,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.common.distinctByNonBlankId
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LifecyclePill
 import com.example.core.designsystem.MomentaColors
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentLifecycle
 import com.example.domain.model.SavedMoment
@@ -60,6 +63,8 @@ fun ProfileScreen(
     myMomentsState: UiState<List<Moment>>,
     savedMoments: List<SavedMoment>,
     connectionsCount: Int,
+    hasMoreMyMoments: Boolean = false,
+    onLoadMoreMyMoments: () -> Unit = {},
     onOpenMoment: (String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
@@ -212,6 +217,15 @@ fun ProfileScreen(
                         ) { _, m ->
                             CompactMomentRow(m, isArabic) { onOpenMoment(m.id) }
                         }
+                        if (hasMoreMyMoments) {
+                            item(key = "profile_moments_load_more") {
+                                ShowMoreArrowButton(
+                                    label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                    onClick = onLoadMoreMyMoments,
+                                    testTag = "profile_show_more_btn"
+                                )
+                            }
+                        }
                     }
                 }
                 1 -> {
@@ -259,6 +273,15 @@ fun ProfileScreen(
                             key = { idx, m -> m.id.ifBlank { "arch_tmp_$idx" } }
                         ) { _, m ->
                             CompactMomentRow(m, isArabic) { onOpenMoment(m.id) }
+                        }
+                        if (hasMoreMyMoments) {
+                            item(key = "profile_archive_load_more") {
+                                ShowMoreArrowButton(
+                                    label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                    onClick = onLoadMoreMyMoments,
+                                    testTag = "profile_archive_show_more_btn"
+                                )
+                            }
                         }
                     }
                 }

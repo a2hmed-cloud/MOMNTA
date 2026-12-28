@@ -164,6 +164,7 @@ fun MomentaAppShell(
     val exploreQuery by vm.exploreQuery.collectAsStateWithLifecycle()
     val exploreTypeFilter by vm.exploreTypeFilter.collectAsStateWithLifecycle()
     val savedMoments by vm.savedMoments.collectAsStateWithLifecycle()
+    val rawNotifications by vm.notifications.collectAsStateWithLifecycle()
     val visibleNotifications by vm.visibleNotifications.collectAsStateWithLifecycle()
     val notificationPrefs by vm.notificationPrefs.collectAsStateWithLifecycle()
     val interestSignals by vm.interestSignals.collectAsStateWithLifecycle()
@@ -175,6 +176,11 @@ fun MomentaAppShell(
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
     val aiSuggestionState by vm.aiSuggestionState.collectAsStateWithLifecycle()
     val pendingChatMessages by vm.pendingChatMessages.collectAsStateWithLifecycle()
+    val publicPageSize by vm.publicMomentsPageSize.collectAsStateWithLifecycle()
+    val myMomentsPageSize by vm.myMomentsPageSize.collectAsStateWithLifecycle()
+    val notificationsPageSize by vm.notificationsPageSize.collectAsStateWithLifecycle()
+    val directoryPageSize by vm.directoryPageSize.collectAsStateWithLifecycle()
+    val messagePageSizes by vm.messagePageSizes.collectAsStateWithLifecycle()
     val updateState by container.updateManager.uiState.collectAsStateWithLifecycle()
     val notifPrompted by container.preferences.notifPermissionPrompted.collectAsStateWithLifecycle(initialValue = true)
     val appContext = LocalContext.current
@@ -393,6 +399,7 @@ fun MomentaAppShell(
                         Box(modifier = Modifier.weight(1f)) {
                         NavHost(navController = navController, startDestination = NavRoutes.PULSE) {
                             composable(NavRoutes.PULSE) {
+                                val rawPublicCount = (publicMomentsState as? UiState.Success)?.data?.size ?: 0
                                 PulseScreen(
                                     isArabic = isArabic,
                                     selectedChannel = selectedChannel,
@@ -411,11 +418,14 @@ fun MomentaAppShell(
                                         pendingRemixOrigin = null
                                         navController.navigate(NavRoutes.CREATE)
                                     },
-                                    onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) }
+                                    onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) },
+                                    hasMore = rawPublicCount >= publicPageSize.toInt(),
+                                    onLoadMore = vm::loadMorePublicMoments
                                 )
                             }
 
                             composable(NavRoutes.EXPLORE) {
+                                val rawPublicCount = (publicMomentsState as? UiState.Success)?.data?.size ?: 0
                                 ExploreScreen(
                                     isArabic = isArabic,
                                     query = exploreQuery,
@@ -430,7 +440,9 @@ fun MomentaAppShell(
                                         pendingRemixOrigin = origin
                                         navController.navigate(NavRoutes.CREATE)
                                     },
-                                    onSave = vm::toggleSave
+                                    onSave = vm::toggleSave,
+                                    hasMore = rawPublicCount >= publicPageSize.toInt(),
+                                    onLoadMore = vm::loadMorePublicMoments
                                 )
                             }
 
@@ -467,6 +479,12 @@ fun MomentaAppShell(
                                     if (splitConversationId.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
                                     else vm.observeMessages(splitConversationId!!)
                                 }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val splitWallpaperPath by remember(splitConversationId) {
+                                    val cid = splitConversationId
+                                    if (cid.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(null)
+                                    else vm.observeChatWallpaper(cid)
+                                }.collectAsStateWithLifecycle(initialValue = null)
+                                val splitPageSize = splitConversationId?.let { messagePageSizes[it] ?: 20L } ?: 20L
                                 val mergedSplitMsgs = remember(splitMsgs, pendingChatMessages, splitConversationId) {
                                     val syncedIds = splitMsgs.flatMap { listOf(it.id, it.clientMessageId) }.filter { it.isNotBlank() }.toSet()
                                     val pending = pendingChatMessages[splitConversationId].orEmpty()
@@ -523,11 +541,25 @@ fun MomentaAppShell(
                                     onLoadPeerVerification = vm::loadPeerVerification,
                                     onMarkPeerVerified = vm::markPeerVerified,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
-                                    onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) }
+                                    onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
+                                    hasMoreDirectory = directoryProfiles.size >= directoryPageSize.toInt(),
+                                    onLoadMoreDirectory = vm::loadMoreDirectoryProfiles,
+                                    splitHasMoreMessages = splitMsgs.size >= splitPageSize.toInt(),
+                                    onLoadMoreSplitMessages = {
+                                        splitConversationId?.let { vm.loadMoreMessages(it) }
+                                    },
+                                    splitWallpaperPath = splitWallpaperPath,
+                                    onSetSplitWallpaper = { path ->
+                                        splitConversationId?.let { vm.setChatWallpaper(it, path) }
+                                    },
+                                    onToggleSplitReaction = { msgId, emoji ->
+                                        splitConversationId?.let { vm.toggleMessageReaction(it, msgId, emoji) }
+                                    }
                                 )
                             }
 
                             composable(NavRoutes.PROFILE) {
+                                val myCount = (myMomentsState as? UiState.Success)?.data?.size ?: 0
                                 ProfileScreen(
                                     isArabic = isArabic,
                                     profile = loadedProfile,
@@ -535,7 +567,9 @@ fun MomentaAppShell(
                                     savedMoments = savedMoments,
                                     connectionsCount = connections.count { it.status == "ACCEPTED" },
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
-                                    onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) }
+                                    onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) },
+                                    hasMoreMyMoments = myCount >= myMomentsPageSize.toInt(),
+                                    onLoadMoreMyMoments = vm::loadMoreMyMoments
                                 )
                             }
 
@@ -561,6 +595,8 @@ fun MomentaAppShell(
                                 val archiveRequests by detailVm.archiveRequests.collectAsStateWithLifecycle()
                                 val archiveSummaryState by detailVm.archiveSummaryState.collectAsStateWithLifecycle()
                                 val detailFeedback by detailVm.feedback.collectAsStateWithLifecycle()
+                                val contribPageSize by detailVm.contributionsPageSize.collectAsStateWithLifecycle()
+                                val eventsPageSize by detailVm.eventsPageSize.collectAsStateWithLifecycle()
 
                                 LaunchedEffect(detailFeedback) {
                                     val msg = detailFeedback
@@ -637,7 +673,11 @@ fun MomentaAppShell(
                                             onDeleted = { navController.popBackStack() },
                                             onFinished = onFinished
                                         )
-                                    }
+                                    },
+                                    hasMoreContributions = contributions.size >= contribPageSize.toInt(),
+                                    onLoadMoreContributions = detailVm::loadMoreContributions,
+                                    hasMoreEvents = events.size >= eventsPageSize.toInt(),
+                                    onLoadMoreEvents = detailVm::loadMoreEvents
                                 )
                             }
 
@@ -691,6 +731,9 @@ fun MomentaAppShell(
                                 val conversation = conversations.firstOrNull { it.id == convId }
                                 val messages by remember(convId) { vm.observeMessages(convId) }
                                     .collectAsStateWithLifecycle(initialValue = emptyList())
+                                val convWallpaperPath by remember(convId) { vm.observeChatWallpaper(convId) }
+                                    .collectAsStateWithLifecycle(initialValue = null)
+                                val convPageSize = messagePageSizes[convId] ?: 20L
                                 val mergedMessages = remember(messages, pendingChatMessages, convId) {
                                     val syncedIds = messages.flatMap { listOf(it.id, it.clientMessageId) }.filter { it.isNotBlank() }.toSet()
                                     val pending = pendingChatMessages[convId].orEmpty()
@@ -732,7 +775,12 @@ fun MomentaAppShell(
                                         if (conversation != null) vm.sendVoiceMessage(conversation, path, dur, caption)
                                     },
                                     onLoadChatImageBitmap = vm::loadChatMediaBitmap,
-                                    onLoadChatAudioFile = vm::loadChatMediaAudioFile
+                                    onLoadChatAudioFile = vm::loadChatMediaAudioFile,
+                                    hasMoreMessages = messages.size >= convPageSize.toInt(),
+                                    onLoadMoreMessages = { vm.loadMoreMessages(convId) },
+                                    wallpaperPath = convWallpaperPath,
+                                    onSetWallpaper = { path -> vm.setChatWallpaper(convId, path) },
+                                    onToggleReaction = { msgId, emoji -> vm.toggleMessageReaction(convId, msgId, emoji) }
                                 )
                             }
 
@@ -751,7 +799,9 @@ fun MomentaAppShell(
                                             n.kind == "MESSAGE" && n.targetId.isNotBlank() -> navController.navigate(NavRoutes.conversation(n.targetId))
                                             n.targetId.isNotBlank() -> navController.navigate(NavRoutes.momentDetail(n.targetId))
                                         }
-                                    }
+                                    },
+                                    hasMore = rawNotifications.size >= notificationsPageSize.toInt(),
+                                    onLoadMore = vm::loadMoreNotifications
                                 )
                             }
 

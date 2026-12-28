@@ -47,16 +47,25 @@ export interface NotificationPayloadInput {
   body: unknown;
   targetId: unknown;
   isPublicTarget: boolean;
+  actorName?: unknown;
+  messageId?: unknown;
+  encrypted?: unknown;
 }
 
 /**
  * Privacy-safe FCM payload builder.
- * Always redacts titles and bodies for E2EE chat messages or non-public Moment targets.
+ * Always redacts lockscreen titles/bodies for E2EE chat messages or non-public Moment targets.
+ * For MESSAGE pushes, emits metadata (`messageId`, `senderName`, `encrypted`) so Android can
+ * decrypt locally in `MomentaMessagingService`, and never emits plaintext `preview` when encrypted.
  */
 export function buildSafeNotificationPayload(input: NotificationPayloadInput): {
   kind: string;
   momentId: string;
   conversationId: string;
+  messageId: string;
+  senderName: string;
+  encrypted: "true" | "false";
+  preview: string;
   channelId: "momenta_messages" | "momenta_living_moments";
   isPrivate: "true" | "false";
   title: string;
@@ -65,12 +74,30 @@ export function buildSafeNotificationPayload(input: NotificationPayloadInput): {
   const kind = typeof input.kind === "string" ? input.kind.trim() : "";
   const targetId = typeof input.targetId === "string" ? input.targetId.trim() : "";
   const isMessage = kind === "MESSAGE";
+  const isEncryptedMessage = isMessage && input.encrypted !== false;
   const isPrivate = isMessage || (kind !== "CONNECTION_REQUEST" && !input.isPublicTarget);
+
+  const messageId =
+    isMessage && typeof input.messageId === "string"
+      ? input.messageId.trim().slice(0, 128)
+      : "";
+  const senderName =
+    isMessage && typeof input.actorName === "string"
+      ? input.actorName.trim().slice(0, 60)
+      : "";
+  const preview =
+    isMessage && !isEncryptedMessage
+      ? String(input.body ?? "").slice(0, 160)
+      : "";
 
   return {
     kind,
     momentId: isMessage ? "" : targetId,
     conversationId: isMessage ? targetId : "",
+    messageId,
+    senderName,
+    encrypted: isEncryptedMessage ? "true" : "false",
+    preview,
     channelId: isMessage ? "momenta_messages" : "momenta_living_moments",
     isPrivate: isPrivate ? "true" : "false",
     title: isPrivate

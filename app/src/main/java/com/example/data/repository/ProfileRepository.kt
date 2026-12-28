@@ -79,13 +79,14 @@ class ProfileRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeDirectoryProfiles(): Flow<List<UserProfile>> = flow {
+    fun observeDirectoryProfiles(limit: Long = 15L): Flow<List<UserProfile>> = flow {
         val uid = requireUserId()
         val path = "users"
+        val boundedLimit = limit.coerceIn(8L, 200L)
         emitAll(
             db.collection("users")
                 .whereEqualTo("onboardingComplete", true)
-                .limit(50)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -124,16 +125,17 @@ class ProfileRepository(private val db: FirebaseFirestore) {
         )
     }
 
-    fun observeNotifications(userId: String): Flow<List<AppNotification>> = flow {
+    fun observeNotifications(userId: String, limit: Long = 15L): Flow<List<AppNotification>> = flow {
         if (userId.isBlank() || auth.currentUser?.uid != userId) {
             emit(emptyList())
             return@flow
         }
         val path = "users/$userId/notifications"
+        val boundedLimit = limit.coerceIn(8L, 200L)
         emitAll(
             db.collection("users").document(userId).collection("notifications")
                 .orderBy("createdAt", Query.Direction.DESCENDING)
-                .limit(50)
+                .limit(boundedLimit)
                 .snapshots()
                 .map { snap ->
                     snap.toObjects(AppNotification::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)

@@ -35,11 +35,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.core.common.formatRelativeMomentTime
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.MomentaColors
+import com.example.core.designsystem.ShowMoreArrowButton
 import com.example.domain.model.AppNotification
 import com.example.domain.notifications.NotificationCategory
 import com.example.domain.notifications.NotificationIntelligenceEngine
@@ -49,6 +52,8 @@ fun NotificationsScreen(
     isArabic: Boolean,
     notifications: List<AppNotification>,
     groupingEnabled: Boolean = true,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
     onBack: () -> Unit,
     onOpenPreferences: () -> Unit = {},
     onMarkAllRead: () -> Unit = {},
@@ -219,6 +224,15 @@ fun NotificationsScreen(
                                     }
                                 }
                             }
+                        }
+                    }
+                    if (hasMore) {
+                        item(key = "notifications_load_more") {
+                            ShowMoreArrowButton(
+                                label = if (isArabic) "عرض المزيد" else stringResource(R.string.action_show_more),
+                                onClick = onLoadMore,
+                                testTag = "notifications_show_more_btn"
+                            )
                         }
                     }
                 }

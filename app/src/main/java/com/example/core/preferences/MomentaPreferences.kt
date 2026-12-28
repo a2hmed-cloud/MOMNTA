@@ -126,4 +126,41 @@ class MomentaPreferences(private val context: Context) {
             prefs[keyThemeMode] = mode.code
         }
     }
+
+    suspend fun getPublishedE2eeBundleKey(userId: String): String? {
+        if (userId.isBlank()) return null
+        val key = stringPreferencesKey("e2ee_published_sig_${sanitizePrefKey(userId)}")
+        return context.momentaPrefs.data.first()[key]
+    }
+
+    suspend fun setPublishedE2eeBundleKey(userId: String, signature: String) {
+        if (userId.isBlank()) return
+        val key = stringPreferencesKey("e2ee_published_sig_${sanitizePrefKey(userId)}")
+        context.momentaPrefs.edit { prefs ->
+            prefs[key] = signature
+        }
+    }
+
+    fun observeChatWallpaper(userId: String, conversationId: String): Flow<String?> {
+        if (userId.isBlank() || conversationId.isBlank()) {
+            return kotlinx.coroutines.flow.flowOf(null)
+        }
+        val key = stringPreferencesKey("chat_bg_${sanitizePrefKey(userId)}_${sanitizePrefKey(conversationId)}")
+        return context.momentaPrefs.data.map { prefs -> prefs[key]?.takeIf { it.isNotBlank() } }
+    }
+
+    suspend fun setChatWallpaper(userId: String, conversationId: String, filePath: String?) {
+        if (userId.isBlank() || conversationId.isBlank()) return
+        val key = stringPreferencesKey("chat_bg_${sanitizePrefKey(userId)}_${sanitizePrefKey(conversationId)}")
+        context.momentaPrefs.edit { prefs ->
+            if (filePath.isNullOrBlank()) {
+                prefs.remove(key)
+            } else {
+                prefs[key] = filePath
+            }
+        }
+    }
+
+    private fun sanitizePrefKey(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
 }
