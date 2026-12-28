@@ -55,15 +55,12 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.example.core.common.AppLanguage
+import com.example.core.common.AppLanguageMode
 import com.example.core.designsystem.LocalFirestoreMediaLoader
 import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.ThemeMode
 import com.example.data.repository.MomentaContainer
 import com.example.domain.model.Moment
 import com.example.ui.screens.ConnectionsScreen
@@ -128,11 +125,15 @@ fun MomentaAppShell(
     userDisplayName: String?,
     container: MomentaContainer,
     language: AppLanguage,
+    languageMode: AppLanguageMode,
+    themeMode: ThemeMode,
     pendingDeepLinkMomentId: String?,
     onDeepLinkConsumed: () -> Unit,
-    onLanguageChange: (AppLanguage) -> Unit,
+    onLanguageModeChange: (AppLanguageMode) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val palette = MomentaColors.current
     val vm: MomentaViewModel = viewModel(
         key = currentUserId,
         factory = MomentaViewModel.factory(currentUserId, container)
@@ -155,8 +156,9 @@ fun MomentaAppShell(
     val conversations by vm.conversations.collectAsStateWithLifecycle()
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
     val aiSuggestionState by vm.aiSuggestionState.collectAsStateWithLifecycle()
+    val pendingChatMessages by vm.pendingChatMessages.collectAsStateWithLifecycle()
 
-    val isArabic = language == AppLanguage.AR
+    val isArabic = language.isArabic
     val snackbarHostState = remember { SnackbarHostState() }
     val shareableMoments = remember(publicMomentsState, myMomentsState) {
         val pub = (publicMomentsState as? UiState.Success)?.data.orEmpty()
@@ -178,7 +180,11 @@ fun MomentaAppShell(
             initialDisplayName = userDisplayName.orEmpty(),
             initialEmail = userEmail,
             currentLanguage = language,
-            onLanguageChange = onLanguageChange,
+            languageMode = languageMode,
+            onLanguageModeChange = { mode ->
+                onLanguageModeChange(mode)
+                vm.setLanguageMode(mode)
+            },
             onComplete = { display, pseudo, bio, lang, interests ->
                 vm.completeOnboarding(
                     displayName = display,
@@ -219,16 +225,16 @@ fun MomentaAppShell(
             LocalMomentaWindowClass provides windowClass
         ) {
             Scaffold(
-                containerColor = WarmBlack,
+                containerColor = palette.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 contentWindowInsets = WindowInsets.safeDrawing,
                 bottomBar = {
                     if (showChrome && !useRail) {
                         Column {
-                            HorizontalDivider(color = WarmBorder, thickness = 0.5.dp)
+                            HorizontalDivider(color = palette.border, thickness = 0.5.dp)
                             NavigationBar(
-                                containerColor = WarmSurface,
-                                contentColor = WarmIvory,
+                                containerColor = palette.surface,
+                                contentColor = palette.primaryText,
                                 windowInsets = WindowInsets.navigationBars
                             ) {
                                 TOP_DESTINATIONS.forEach { dest ->
@@ -245,7 +251,7 @@ fun MomentaAppShell(
                                         },
                                         icon = {
                                             if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
-                                                BadgedBox(badge = { Badge(containerColor = MutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                                BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                         contentDescription = if (isArabic) dest.labelAr else dest.labelEn
@@ -260,11 +266,11 @@ fun MomentaAppShell(
                                         },
                                         label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
                                         colors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = WarmIvory,
-                                            selectedTextColor = WarmIvory,
-                                            indicatorColor = MutedPurple.copy(alpha = 0.25f),
-                                            unselectedIconColor = WarmSecondaryText,
-                                            unselectedTextColor = WarmSecondaryText
+                                            selectedIconColor = palette.primaryText,
+                                            selectedTextColor = palette.primaryText,
+                                            indicatorColor = palette.mutedPurple.copy(alpha = 0.25f),
+                                            unselectedIconColor = palette.secondaryText,
+                                            unselectedTextColor = palette.secondaryText
                                         ),
                                         modifier = Modifier.testTag("nav_${dest.route}")
                                     )
@@ -281,8 +287,8 @@ fun MomentaAppShell(
                 ) {
                     if (showChrome && useRail) {
                         NavigationRail(
-                            containerColor = WarmSurface,
-                            contentColor = WarmIvory
+                            containerColor = palette.surface,
+                            contentColor = palette.primaryText
                         ) {
                             TOP_DESTINATIONS.forEach { dest ->
                                 val selected = currentRoute == dest.route
@@ -298,7 +304,7 @@ fun MomentaAppShell(
                                     },
                                     icon = {
                                         if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
-                                            BadgedBox(badge = { Badge(containerColor = MutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                            BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
                                                 Icon(
                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                     contentDescription = if (isArabic) dest.labelAr else dest.labelEn
@@ -313,11 +319,11 @@ fun MomentaAppShell(
                                     },
                                     label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
                                     colors = NavigationRailItemDefaults.colors(
-                                        selectedIconColor = WarmIvory,
-                                        selectedTextColor = WarmIvory,
-                                        indicatorColor = MutedPurple.copy(alpha = 0.25f),
-                                        unselectedIconColor = WarmSecondaryText,
-                                        unselectedTextColor = WarmSecondaryText
+                                        selectedIconColor = palette.primaryText,
+                                        selectedTextColor = palette.primaryText,
+                                        indicatorColor = palette.mutedPurple.copy(alpha = 0.25f),
+                                        unselectedIconColor = palette.secondaryText,
+                                        unselectedTextColor = palette.secondaryText
                                     ),
                                     modifier = Modifier.testTag("rail_${dest.route}")
                                 )
@@ -403,6 +409,12 @@ fun MomentaAppShell(
                                     if (splitConversationId.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
                                     else vm.observeMessages(splitConversationId!!)
                                 }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val mergedSplitMsgs = remember(splitMsgs, pendingChatMessages, splitConversationId) {
+                                    val syncedIds = splitMsgs.flatMap { listOf(it.id, it.clientMessageId) }.filter { it.isNotBlank() }.toSet()
+                                    val pending = pendingChatMessages[splitConversationId].orEmpty()
+                                        .filterNot { it.clientMessageId in syncedIds }
+                                    splitMsgs + pending
+                                }
 
                                 ConnectionsScreen(
                                     isArabic = isArabic,
@@ -437,11 +449,14 @@ fun MomentaAppShell(
                                     },
                                     onOpenConversation = { convId -> navController.navigate(NavRoutes.conversation(convId)) },
                                     selectedConversationId = splitConversationId,
-                                    selectedConversationMessages = splitMsgs,
+                                    selectedConversationMessages = mergedSplitMsgs,
                                     onSelectConversationForSplit = { splitConversationId = it },
                                     onSendSplitMessage = { conv, text -> vm.sendMessage(conv, text) },
+                                    onRetrySplitMessage = { conv, failed -> vm.retryMessage(conv, failed) },
                                     onShareMomentInSplit = { conv, m, note -> vm.shareMomentInConversation(conv, m, note) },
                                     onMarkSplitRead = vm::markMessagesRead,
+                                    onLoadPeerVerification = vm::loadPeerVerification,
+                                    onMarkPeerVerified = vm::markPeerVerified,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
                                     onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) }
                                 )
@@ -583,21 +598,32 @@ fun MomentaAppShell(
                                 val conversation = conversations.firstOrNull { it.id == convId }
                                 val messages by remember(convId) { vm.observeMessages(convId) }
                                     .collectAsStateWithLifecycle(initialValue = emptyList())
+                                val mergedMessages = remember(messages, pendingChatMessages, convId) {
+                                    val syncedIds = messages.flatMap { listOf(it.id, it.clientMessageId) }.filter { it.isNotBlank() }.toSet()
+                                    val pending = pendingChatMessages[convId].orEmpty()
+                                        .filterNot { it.clientMessageId in syncedIds }
+                                    messages + pending
+                                }
                                 ConversationScreen(
                                     isArabic = isArabic,
                                     currentUserId = currentUserId,
                                     conversation = conversation,
-                                    messages = messages,
+                                    messages = mergedMessages,
                                     shareableMoments = shareableMoments,
                                     onBack = { navController.popBackStack() },
                                     onSendMessage = { text ->
                                         if (conversation != null) vm.sendMessage(conversation, text)
+                                    },
+                                    onRetryMessage = { failed ->
+                                        if (conversation != null) vm.retryMessage(conversation, failed)
                                     },
                                     onShareMoment = { m, note ->
                                         if (conversation != null) vm.shareMomentInConversation(conversation, m, note)
                                     },
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
                                     onMarkRead = { msgs -> vm.markMessagesRead(convId, msgs) },
+                                    onLoadPeerVerification = vm::loadPeerVerification,
+                                    onMarkPeerVerified = vm::markPeerVerified,
                                     onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
                                     onBlockUser = vm::blockUser
                                 )
@@ -639,12 +665,18 @@ fun MomentaAppShell(
                                 SettingsScreen(
                                     isArabic = isArabic,
                                     currentLanguage = language,
+                                    languageMode = languageMode,
+                                    themeMode = themeMode,
                                     profile = loadedProfile,
                                     privateInfo = privateInfo,
                                     onBack = { navController.popBackStack() },
-                                    onLanguageChange = { lang ->
-                                        onLanguageChange(lang)
-                                        vm.setLanguage(lang)
+                                    onLanguageModeChange = { mode ->
+                                        onLanguageModeChange(mode)
+                                        vm.setLanguageMode(mode)
+                                    },
+                                    onThemeModeChange = { mode ->
+                                        onThemeModeChange(mode)
+                                        vm.setThemeMode(mode)
                                     },
                                     onSaveProfile = vm::updateProfile,
                                     onSavePrivacy = vm::updatePrivacy,

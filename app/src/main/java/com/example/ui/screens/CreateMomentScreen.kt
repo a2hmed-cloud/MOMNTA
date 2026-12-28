@@ -5,7 +5,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -32,7 +31,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,20 +47,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.cachePickedImageToLocalFile
 import com.example.core.common.isLocalPickedImageUri
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialCoverImage
 import com.example.core.designsystem.EditorialPrimaryButton
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.momentTypeIcon
 import com.example.core.designsystem.visibilityIcon
 import com.example.data.repository.MomentSuggestion
@@ -71,6 +59,9 @@ import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
 import com.example.ui.state.UiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -91,6 +82,7 @@ fun CreateMomentScreen(
         coverKey: String
     ) -> Unit
 ) {
+    val palette = MomentaColors.current
     var title by remember(originMoment?.id) {
         mutableStateOf(if (originMoment != null) "Ripple: ${originMoment.title}".take(120) else "")
     }
@@ -125,22 +117,22 @@ fun CreateMomentScreen(
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NeutralAccent,
-        unfocusedBorderColor = WarmBorder,
-        focusedTextColor = WarmIvory,
-        unfocusedTextColor = WarmIvory,
-        focusedLabelColor = NeutralAccent,
-        unfocusedLabelColor = WarmSecondaryText,
-        cursorColor = WarmIvory,
-        focusedContainerColor = WarmElevatedSurface,
-        unfocusedContainerColor = WarmElevatedSurface
+        focusedBorderColor = palette.neutralAccent,
+        unfocusedBorderColor = palette.border,
+        focusedTextColor = palette.primaryText,
+        unfocusedTextColor = palette.primaryText,
+        focusedLabelColor = palette.neutralAccent,
+        unfocusedLabelColor = palette.secondaryText,
+        cursorColor = palette.primaryText,
+        focusedContainerColor = palette.elevatedSurface,
+        unfocusedContainerColor = palette.elevatedSurface
     )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
     ) {
@@ -153,21 +145,21 @@ fun CreateMomentScreen(
                     else -> "Create a Moment"
                 },
                 style = MaterialTheme.typography.headlineMedium,
-                color = WarmIvory
+                color = palette.primaryText
             )
             Spacer(Modifier.height(6.dp))
             Text(
                 text = if (isArabic) "صمّم تجربة يستطيع الآخرون دخولها والمساهمة فيها." else "Design an experience others can enter, contribute to, and evolve.",
                 style = MaterialTheme.typography.bodyMedium,
-                color = WarmSecondaryText
+                color = palette.secondaryText
             )
 
             if (originMoment != null) {
                 Spacer(Modifier.height(14.dp))
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MutedPurple.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, MutedPurple.copy(alpha = 0.45f)),
+                    color = palette.mutedPurple.copy(alpha = 0.14f),
+                    border = BorderStroke(1.dp, palette.mutedPurple.copy(alpha = 0.45f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -175,17 +167,17 @@ fun CreateMomentScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.padding(14.dp)
                     ) {
-                        Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple)
+                        Icon(Icons.Rounded.Hub, contentDescription = null, tint = palette.mutedPurple)
                         Column {
                             Text(
                                 text = if (isArabic) "أثر متتابع من (الجيل ${originMoment.rippleGeneration + 1})" else "Ripple attribution (Generation ${originMoment.rippleGeneration + 1})",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MutedPurple
+                                color = palette.mutedPurple
                             )
                             Text(
                                 text = "${originMoment.title} · ${originMoment.ownerDisplayName}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = WarmIvory
+                                color = palette.primaryText
                             )
                         }
                     }
@@ -196,7 +188,7 @@ fun CreateMomentScreen(
             Text(
                 text = if (isArabic) "نوع اللحظة" else "Moment Type",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(
@@ -208,7 +200,7 @@ fun CreateMomentScreen(
                         label = type.label(isArabic),
                         selected = selectedType == type,
                         icon = momentTypeIcon(type),
-                        accentColor = NeutralAccent,
+                        accentColor = palette.neutralAccent,
                         onClick = { selectedType = type }
                     )
                 }
@@ -217,7 +209,7 @@ fun CreateMomentScreen(
             Text(
                 text = selectedType.promptHint(isArabic),
                 style = MaterialTheme.typography.bodySmall,
-                color = WarmSecondaryText
+                color = palette.secondaryText
             )
 
             Spacer(Modifier.height(18.dp))
@@ -262,12 +254,11 @@ fun CreateMomentScreen(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // Optional Quiet AI Assistance (Never auto-publishes or modifies without user tap)
             Spacer(Modifier.height(16.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = WarmSurface,
-                border = BorderStroke(1.dp, WarmBorder),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
@@ -280,13 +271,13 @@ fun CreateMomentScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(18.dp))
-                            Text(stringResource(R.string.ai_assist_label), style = MaterialTheme.typography.labelLarge, color = WarmIvory)
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = palette.mutedPurple, modifier = Modifier.size(18.dp))
+                            Text(stringResource(R.string.ai_assist_label), style = MaterialTheme.typography.labelLarge, color = palette.primaryText)
                         }
                         EditorialChip(
                             label = if (isArabic) "اقتراح تصنيف" else "Suggest",
                             selected = false,
-                            accentColor = MutedPurple,
+                            accentColor = palette.mutedPurple,
                             onClick = { onRequestAiSuggestion(title, description) },
                             modifier = Modifier.testTag("ai_suggest_metadata_btn")
                         )
@@ -295,12 +286,12 @@ fun CreateMomentScreen(
                     Text(
                         text = stringResource(R.string.ai_assist_disclaimer),
                         style = MaterialTheme.typography.bodySmall,
-                        color = WarmSecondaryText
+                        color = palette.secondaryText
                     )
                     when (aiSuggestionState) {
                         is UiState.Loading -> {
                             Spacer(Modifier.height(10.dp))
-                            CircularProgressIndicator(color = MutedPurple, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                            CircularProgressIndicator(color = palette.mutedPurple, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                         }
                         is UiState.Error -> {
                             Spacer(Modifier.height(8.dp))
@@ -312,14 +303,14 @@ fun CreateMomentScreen(
                             Text(
                                 text = "${s.suggestedType.label(isArabic)} · ${s.purposeSuggestion}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = WarmIvory
+                                color = palette.primaryText
                             )
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 EditorialChip(
                                     label = if (isArabic) "تطبيق الاقتراح" else "Apply suggestion",
                                     selected = true,
-                                    accentColor = MutedPurple,
+                                    accentColor = palette.mutedPurple,
                                     onClick = {
                                         selectedType = s.suggestedType
                                         if (s.purposeSuggestion.isNotBlank()) purpose = s.purposeSuggestion
@@ -339,15 +330,17 @@ fun CreateMomentScreen(
                 }
             }
 
-            // Cover selection (curated editorial presets + zero-permission Android Photo Picker)
             Spacer(Modifier.height(20.dp))
             Text(
                 text = if (isArabic) "غلاف تحريري" else "Editorial Cover",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 listOf("studio" to "Studio", "gathering" to "Dusk", "journal" to "Archive", "" to "Minimal").forEach { (key, label) ->
                     EditorialChip(
                         label = label,
@@ -374,12 +367,11 @@ fun CreateMomentScreen(
                 )
             }
 
-            // Mixed Access — Independent Visibility & Participation Controls
             Spacer(Modifier.height(22.dp))
             Text(
                 text = if (isArabic) "الوصول المختلط — من يمكنه المشاهدة" else "Mixed Access — Who Can View",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(
@@ -391,7 +383,7 @@ fun CreateMomentScreen(
                         label = vis.label(isArabic),
                         selected = visibility == vis,
                         icon = visibilityIcon(vis),
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { visibility = vis }
                     )
                 }
@@ -400,7 +392,7 @@ fun CreateMomentScreen(
             Text(
                 text = if (isArabic) "من يمكنه المشاركة والمساهمة" else "Who Can Participate",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
             FlowRow(
@@ -411,7 +403,7 @@ fun CreateMomentScreen(
                     EditorialChip(
                         label = perm.label(isArabic),
                         selected = participation == perm,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { participation = perm }
                     )
                 }

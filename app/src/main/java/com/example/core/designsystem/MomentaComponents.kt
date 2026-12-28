@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.FavoriteBorder
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.QuestionAnswer
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Grain
@@ -45,6 +48,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,15 +61,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
+import com.example.data.repository.FS_MEDIA_SCHEME
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentLifecycle
 import com.example.domain.model.MomentType
@@ -72,23 +84,34 @@ fun MomentaBrandMark(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     val previewPainter = if (LocalInspectionMode.current) {
         painterResource(R.drawable.ic_momenta_symbol)
     } else null
-    AsyncImage(
+    SubcomposeAsyncImage(
         model = R.drawable.ic_momenta_symbol,
         contentDescription = "MOMENTA interconnected circular symbol",
-        placeholder = previewPainter,
-        error = previewPainter,
         contentScale = ContentScale.Crop,
+        error = {
+            if (previewPainter != null) {
+                Image(painter = previewPainter, contentDescription = null, contentScale = ContentScale.Crop)
+            }
+        },
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .border(1.dp, WarmBorder, CircleShape)
+            .border(1.dp, palette.border, CircleShape)
     )
 }
 
-val LocalFirestoreMediaLoader = androidx.compose.runtime.compositionLocalOf<com.example.data.repository.MediaStorageRepository?> { null }
+val LocalFirestoreMediaLoader =
+    androidx.compose.runtime.compositionLocalOf<com.example.data.repository.MediaStorageRepository?> { null }
+
+private sealed interface MediaLoadState {
+    data object Loading : MediaLoadState
+    data class Loaded(val bitmap: android.graphics.Bitmap) : MediaLoadState
+    data object Error : MediaLoadState
+}
 
 @Composable
 fun EditorialCoverImage(
@@ -97,9 +120,13 @@ fun EditorialCoverImage(
     modifier: Modifier = Modifier,
     aspectRatio: Float = 16f / 9f,
     contentScale: ContentScale = ContentScale.Fit,
-    backdropColor: Color = Color(0xFF0E0E0D),
+    backdropColor: Color? = null,
     onClick: (() -> Unit)? = null
 ) {
+    val palette = MomentaColors.current
+    val resolvedBackdrop = backdropColor ?: palette.mediaBackdrop
+    var retryKey by remember(coverKey) { mutableIntStateOf(0) }
+
     val fallbackRes = when (coverKey) {
         "gathering" -> R.drawable.img_moment_gathering
         "journal" -> R.drawable.img_moment_journal
@@ -110,26 +137,40 @@ fun EditorialCoverImage(
     val containerMod = modifier
         .fillMaxWidth()
         .aspectRatio(aspectRatio)
-        .background(backdropColor)
+        .background(resolvedBackdrop)
         .let { if (onClick != null) it.clickable(onClick = onClick) else it }
 
-    if (coverKey.startsWith(com.example.data.repository.FS_MEDIA_SCHEME)) {
+    if (coverKey.startsWith(FS_MEDIA_SCHEME)) {
         val loader = LocalFirestoreMediaLoader.current
-        val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
-            initialValue = null,
+        val loadState by produceState<MediaLoadState>(
+            initialValue = MediaLoadState.Loading,
             key1 = coverKey,
-            key2 = loader
+            key2 = loader,
+            key3 = retryKey
         ) {
-            value = loader?.loadMediaBitmap(coverKey)
+            value = MediaLoadState.Loading
+            val bmp = loader?.loadMediaBitmap(coverKey)
+            value = if (bmp != null && !bmp.isRecycled) {
+                MediaLoadState.Loaded(bmp)
+            } else {
+                MediaLoadState.Error
+            }
         }
-        val bmp = bitmapState.value
         Box(contentAlignment = Alignment.Center, modifier = containerMod) {
-            if (bmp != null && !bmp.isRecycled) {
-                Image(
-                    bitmap = bmp.asImageBitmap(),
+            when (val s = loadState) {
+                MediaLoadState.Loading -> CircularProgressIndicator(
+                    color = palette.neutralAccent,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(24.dp)
+                )
+                is MediaLoadState.Loaded -> Image(
+                    bitmap = s.bitmap.asImageBitmap(),
                     contentDescription = contentDescription,
                     contentScale = contentScale,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxSize()
+                )
+                MediaLoadState.Error -> MediaErrorPlaceholder(
+                    onRetry = { retryKey++ }
                 )
             }
         }
@@ -144,17 +185,94 @@ fun EditorialCoverImage(
         coverKey.startsWith("content://") || coverKey.startsWith("file://") || coverKey.startsWith("http") -> coverKey
         else -> R.drawable.img_moment_studio
     }
-    val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null
+
+    if (LocalInspectionMode.current) {
+        Box(contentAlignment = Alignment.Center, modifier = containerMod) {
+            Image(
+                painter = painterResource(fallbackRes),
+                contentDescription = contentDescription,
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        return
+    }
+
+    val context = LocalContext.current
+    val request = remember(context, model, retryKey) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .crossfade(true)
+            .setParameter("retry_key", retryKey)
+            .build()
+    }
 
     Box(contentAlignment = Alignment.Center, modifier = containerMod) {
-        AsyncImage(
-            model = model,
+        SubcomposeAsyncImage(
+            model = request,
             contentDescription = contentDescription,
-            placeholder = previewPainter,
-            error = previewPainter,
             contentScale = contentScale,
-            modifier = Modifier.fillMaxWidth()
+            loading = {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    CircularProgressIndicator(
+                        color = palette.neutralAccent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            },
+            error = {
+                MediaErrorPlaceholder(onRetry = { retryKey++ })
+            },
+            modifier = Modifier.fillMaxSize()
         )
+    }
+}
+
+@Composable
+internal fun MediaErrorPlaceholder(
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = MomentaColors.current
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(onClick = onRetry)
+            .padding(16.dp)
+            .testTag("media_retry_btn")
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.BrokenImage,
+            contentDescription = null,
+            tint = palette.secondaryText,
+            modifier = Modifier.size(26.dp)
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = stringResource(R.string.media_load_error),
+            style = MaterialTheme.typography.labelSmall,
+            color = palette.secondaryText
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Refresh,
+                contentDescription = null,
+                tint = palette.mutedPurple,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = stringResource(R.string.media_retry),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.mutedPurple
+            )
+        }
     }
 }
 
@@ -179,13 +297,15 @@ fun EditorialChip(
     label: String,
     selected: Boolean = false,
     icon: ImageVector? = null,
-    accentColor: Color = MutedPurple,
+    accentColor: Color? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) accentColor.copy(alpha = 0.18f) else WarmElevatedSurface
-    val borderColor = if (selected) accentColor else WarmBorder
-    val contentColor = if (selected) WarmIvory else WarmSecondaryText
+    val palette = MomentaColors.current
+    val resolvedAccent = accentColor ?: palette.mutedPurple
+    val bg = if (selected) resolvedAccent.copy(alpha = if (palette.isDark) 0.18f else 0.14f) else palette.elevatedSurface
+    val borderColor = if (selected) resolvedAccent else palette.border
+    val contentColor = if (selected) palette.primaryText else palette.secondaryText
 
     val interactiveMod = if (onClick != null) {
         modifier
@@ -208,7 +328,7 @@ fun EditorialChip(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (selected) accentColor else WarmSecondaryText,
+                    tint = if (selected) resolvedAccent else palette.secondaryText,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -229,17 +349,18 @@ fun LifecyclePill(
     isArabic: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     val (dotColor, bg) = when (lifecycle) {
-        MomentLifecycle.CREATED -> NeutralAccent to WarmElevatedSurface
-        MomentLifecycle.ACTIVE -> WarmSuccess to WarmSuccess.copy(alpha = 0.12f)
-        MomentLifecycle.EVOLVING -> MutedPurple to MutedPurple.copy(alpha = 0.16f)
-        MomentLifecycle.CLOSING -> WarmWarning to WarmWarning.copy(alpha = 0.15f)
-        MomentLifecycle.ARCHIVED -> WarmSecondaryText to WarmElevatedSurface
+        MomentLifecycle.CREATED -> palette.neutralAccent to palette.elevatedSurface
+        MomentLifecycle.ACTIVE -> palette.success to palette.success.copy(alpha = 0.14f)
+        MomentLifecycle.EVOLVING -> palette.mutedPurple to palette.mutedPurple.copy(alpha = 0.16f)
+        MomentLifecycle.CLOSING -> palette.warning to palette.warning.copy(alpha = 0.15f)
+        MomentLifecycle.ARCHIVED -> palette.secondaryText to palette.elevatedSurface
     }
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = bg,
-        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, dotColor.copy(alpha = 0.4f)),
         modifier = modifier
     ) {
         Row(
@@ -256,7 +377,7 @@ fun LifecyclePill(
             Text(
                 text = lifecycle.label(isArabic),
                 style = MaterialTheme.typography.labelSmall,
-                color = WarmIvory
+                color = palette.primaryText
             )
         }
     }
@@ -276,10 +397,11 @@ fun MomentCard(
     onImageClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = WarmSurface,
-        border = BorderStroke(1.dp, WarmBorder),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.border),
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
@@ -297,10 +419,12 @@ fun MomentCard(
                     )
                     Box(
                         modifier = Modifier
-                            .matchParentSize()
+                            .fillMaxWidth()
+                            .height(68.dp)
+                            .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, WarmSurface.copy(alpha = 0.85f))
+                                    colors = listOf(Color.Transparent, palette.surface.copy(alpha = 0.88f))
                                 )
                             )
                     )
@@ -316,7 +440,7 @@ fun MomentCard(
                             label = moment.momentTypeEnum.label(isArabic),
                             selected = true,
                             icon = momentTypeIcon(moment.momentTypeEnum),
-                            accentColor = NeutralAccent
+                            accentColor = palette.neutralAccent
                         )
                         LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)
                     }
@@ -334,7 +458,7 @@ fun MomentCard(
                             label = moment.momentTypeEnum.label(isArabic),
                             selected = true,
                             icon = momentTypeIcon(moment.momentTypeEnum),
-                            accentColor = NeutralAccent
+                            accentColor = palette.neutralAccent
                         )
                         LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)
                     }
@@ -350,13 +474,13 @@ fun MomentCard(
                         Icon(
                             imageVector = Icons.Rounded.Hub,
                             contentDescription = null,
-                            tint = MutedPurple,
+                            tint = palette.mutedPurple,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = if (isArabic) "أثر متتابع من: ${moment.originTitle}" else "Ripple from: ${moment.originTitle}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedPurple,
+                            color = palette.mutedPurple,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -366,7 +490,7 @@ fun MomentCard(
                 Text(
                     text = moment.title,
                     style = MaterialTheme.typography.headlineSmall,
-                    color = WarmIvory,
+                    color = palette.primaryText,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -376,7 +500,7 @@ fun MomentCard(
                 Text(
                     text = moment.description,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = WarmSecondaryText,
+                    color = palette.secondaryText,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -392,20 +516,20 @@ fun MomentCard(
                         modifier = Modifier
                             .size(26.dp)
                             .clip(CircleShape)
-                            .background(MutedPurpleDeep.copy(alpha = 0.45f))
-                            .border(1.dp, WarmBorder, CircleShape)
+                            .background(palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.45f else 0.16f))
+                            .border(1.dp, palette.border, CircleShape)
                     ) {
                         Text(
                             text = moment.ownerDisplayName.take(1).uppercase().ifBlank { "M" },
                             style = MaterialTheme.typography.labelSmall,
-                            color = WarmIvory
+                            color = palette.primaryText
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = moment.ownerDisplayName.ifBlank { "Member" },
                             style = MaterialTheme.typography.labelLarge,
-                            color = WarmIvory,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -413,14 +537,14 @@ fun MomentCard(
                             Text(
                                 text = "@${moment.ownerPseudonym}",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WarmSecondaryText
+                                color = palette.secondaryText
                             )
                         }
                     }
                     Icon(
                         imageVector = visibilityIcon(moment.visibilityEnum),
                         contentDescription = moment.visibilityEnum.label(isArabic),
-                        tint = WarmSecondaryText,
+                        tint = palette.secondaryText,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -428,21 +552,21 @@ fun MomentCard(
                 if (!explanation.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
                     Surface(
-                        color = WarmElevatedSurface,
+                        color = palette.elevatedSurface,
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
                             text = explanation,
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeutralAccent,
+                            color = palette.neutralAccent,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
                 }
 
                 Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = WarmBorder)
+                HorizontalDivider(color = palette.border)
                 Spacer(Modifier.height(4.dp))
 
                 Row(
@@ -452,33 +576,33 @@ fun MomentCard(
                 ) {
                     MomentActionButton(
                         icon = if (isResonated) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                        label = if (isArabic) "لامستني" else "Resonate",
+                        label = if (isResonated) stringResource(R.string.action_resonate) else stringResource(R.string.action_resonate_verb),
                         active = isResonated,
-                        activeTint = MutedPurple,
+                        activeTint = palette.mutedPurple,
                         onClick = onResonate,
                         testTag = "resonate_btn_${moment.id}"
                     )
                     MomentActionButton(
                         icon = Icons.Outlined.ChatBubbleOutline,
-                        label = if (isArabic) "مساهمة" else "Enter",
+                        label = stringResource(R.string.action_contribute),
                         active = false,
-                        activeTint = WarmIvory,
+                        activeTint = palette.primaryText,
                         onClick = onOpen,
                         testTag = "enter_btn_${moment.id}"
                     )
                     MomentActionButton(
                         icon = Icons.Rounded.Hub,
-                        label = if (isArabic) "تفرّع" else "Ripple",
+                        label = stringResource(R.string.action_remix),
                         active = false,
-                        activeTint = MutedPurple,
+                        activeTint = palette.mutedPurple,
                         onClick = onRemix,
                         testTag = "ripple_btn_${moment.id}"
                     )
                     MomentActionButton(
                         icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                        label = if (isArabic) "حفظ" else "Save",
+                        label = if (isSaved) stringResource(R.string.action_saved) else stringResource(R.string.action_save),
                         active = isSaved,
-                        activeTint = NeutralAccent,
+                        activeTint = palette.neutralAccent,
                         onClick = onSave,
                         testTag = "save_btn_${moment.id}"
                     )
@@ -497,6 +621,7 @@ private fun MomentActionButton(
     onClick: () -> Unit,
     testTag: String
 ) {
+    val palette = MomentaColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -510,13 +635,13 @@ private fun MomentActionButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (active) activeTint else WarmSecondaryText,
+            tint = if (active) activeTint else palette.secondaryText,
             modifier = Modifier.size(18.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = if (active) activeTint else WarmSecondaryText,
+            color = if (active) activeTint else palette.secondaryText,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
         )
     }
@@ -531,15 +656,16 @@ fun EditorialPrimaryButton(
     loading: Boolean = false,
     testTag: String = ""
 ) {
+    val palette = MomentaColors.current
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
-            containerColor = WarmIvory,
-            contentColor = WarmBlack,
-            disabledContainerColor = WarmElevatedSurface,
-            disabledContentColor = WarmSecondaryText
+            containerColor = palette.primaryText,
+            contentColor = palette.onPrimaryButton,
+            disabledContainerColor = palette.elevatedSurface,
+            disabledContentColor = palette.secondaryText
         ),
         modifier = modifier
             .fillMaxWidth()
@@ -548,7 +674,7 @@ fun EditorialPrimaryButton(
     ) {
         if (loading) {
             CircularProgressIndicator(
-                color = WarmBlack,
+                color = palette.onPrimaryButton,
                 strokeWidth = 2.dp,
                 modifier = Modifier.size(20.dp)
             )
@@ -566,12 +692,13 @@ fun EditorialSecondaryButton(
     enabled: Boolean = true,
     testTag: String = ""
 ) {
+    val palette = MomentaColors.current
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, WarmBorder),
-        colors = ButtonDefaults.outlinedButtonColors(contentColor = WarmIvory),
+        border = BorderStroke(1.dp, palette.border),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.primaryText),
         modifier = modifier
             .height(48.dp)
             .let { if (testTag.isNotBlank()) it.testTag(testTag) else it }
@@ -589,6 +716,7 @@ fun EditorialEmptyState(
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -601,13 +729,13 @@ fun EditorialEmptyState(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(WarmElevatedSurface)
-                .border(1.dp, WarmBorder, CircleShape)
+                .background(palette.elevatedSurface)
+                .border(1.dp, palette.border, CircleShape)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = NeutralAccent,
+                tint = palette.neutralAccent,
                 modifier = Modifier.size(28.dp)
             )
         }
@@ -615,13 +743,13 @@ fun EditorialEmptyState(
         Text(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
-            color = WarmIvory
+            color = palette.primaryText
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
-            color = WarmSecondaryText
+            color = palette.secondaryText
         )
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(22.dp))
@@ -637,10 +765,11 @@ fun EditorialErrorBanner(
     onRetry: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = WarmDanger.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, WarmDanger.copy(alpha = 0.45f)),
+        color = palette.danger.copy(alpha = 0.14f),
+        border = BorderStroke(1.dp, palette.danger.copy(alpha = 0.45f)),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -651,7 +780,7 @@ fun EditorialErrorBanner(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
-                color = WarmIvory,
+                color = palette.primaryText,
                 modifier = Modifier.weight(1f)
             )
             if (onRetry != null) {
@@ -659,7 +788,7 @@ fun EditorialErrorBanner(
                 Text(
                     text = retryLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = WarmIvory,
+                    color = palette.primaryText,
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clickable(onClick = onRetry)
@@ -670,10 +799,6 @@ fun EditorialErrorBanner(
     }
 }
 
-/**
- * Compact, structured Moment Card designed specifically for tablet multi-column Pulse/Explore grids.
- * Dramatically reduces vertical height while keeping full image containment and clear hierarchy.
- */
 @Composable
 fun TabletMomentCard(
     moment: Moment,
@@ -688,10 +813,11 @@ fun TabletMomentCard(
     onImageClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = MomentaColors.current
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = WarmSurface,
-        border = BorderStroke(1.dp, WarmBorder),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.border),
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
@@ -714,27 +840,27 @@ fun TabletMomentCard(
                         modifier = Modifier
                             .size(28.dp)
                             .clip(CircleShape)
-                            .background(MutedPurpleDeep.copy(alpha = 0.45f))
-                            .border(1.dp, WarmBorder, CircleShape)
+                            .background(palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.45f else 0.16f))
+                            .border(1.dp, palette.border, CircleShape)
                     ) {
                         Text(
                             text = moment.ownerDisplayName.take(1).uppercase().ifBlank { "M" },
                             style = MaterialTheme.typography.labelSmall,
-                            color = WarmIvory
+                            color = palette.primaryText
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = moment.ownerDisplayName.ifBlank { "Member" },
                             style = MaterialTheme.typography.labelMedium,
-                            color = WarmIvory,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = moment.momentTypeEnum.label(isArabic),
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeutralAccent,
+                            color = palette.neutralAccent,
                             maxLines = 1
                         )
                     }
@@ -757,11 +883,11 @@ fun TabletMomentCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(13.dp))
+                    Icon(Icons.Rounded.Hub, contentDescription = null, tint = palette.mutedPurple, modifier = Modifier.size(13.dp))
                     Text(
                         text = if (isArabic) "تفرّع من: ${moment.originTitle}" else "Ripple: ${moment.originTitle}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MutedPurple,
+                        color = palette.mutedPurple,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -771,14 +897,14 @@ fun TabletMomentCard(
             Text(
                 text = moment.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = WarmIvory,
+                color = palette.primaryText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = moment.description,
                 style = MaterialTheme.typography.bodySmall,
-                color = WarmSecondaryText,
+                color = palette.secondaryText,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -787,13 +913,13 @@ fun TabletMomentCard(
                 Text(
                     text = explanation,
                     style = MaterialTheme.typography.labelSmall,
-                    color = NeutralAccent,
+                    color = palette.neutralAccent,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
 
-            HorizontalDivider(color = WarmBorder)
+            HorizontalDivider(color = palette.border)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -801,25 +927,25 @@ fun TabletMomentCard(
             ) {
                 MomentActionButton(
                     icon = if (isResonated) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
-                    label = if (isArabic) "لامستني" else "Resonate",
+                    label = if (isResonated) stringResource(R.string.action_resonate) else stringResource(R.string.action_resonate_verb),
                     active = isResonated,
-                    activeTint = MutedPurple,
+                    activeTint = palette.mutedPurple,
                     onClick = onResonate,
                     testTag = "tablet_resonate_${moment.id}"
                 )
                 MomentActionButton(
                     icon = Icons.Rounded.Hub,
-                    label = if (isArabic) "تفرّع" else "Ripple",
+                    label = stringResource(R.string.action_remix),
                     active = false,
-                    activeTint = MutedPurple,
+                    activeTint = palette.mutedPurple,
                     onClick = onRemix,
                     testTag = "tablet_ripple_${moment.id}"
                 )
                 MomentActionButton(
                     icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
-                    label = if (isArabic) "حفظ" else "Save",
+                    label = if (isSaved) stringResource(R.string.action_saved) else stringResource(R.string.action_save),
                     active = isSaved,
-                    activeTint = NeutralAccent,
+                    activeTint = palette.neutralAccent,
                     onClick = onSave,
                     testTag = "tablet_save_${moment.id}"
                 )

@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MOMENTA</string>
+    <string name="brand_slogan">كل لحظة بتتحول لحاجة أكبر.</string>
+    <string name="brand_identity">شبكة اللحظات الحية.</string>
+
+    <!-- Navigation -->
+    <string name="nav_pulse">النبض</string>
+    <string name="nav_explore">اكتشف</string>
+    <string name="nav_create">جديد</string>
+    <string name="nav_connections">الصحاب</string>
+    <string name="nav_profile">حسابي</string>
+
+    <!-- Auth -->
+    <string name="auth_welcome_title">ادخل عالم اللحظات الحية.</string>
+    <string name="auth_welcome_subtitle">اعمِل تجارب مع الناس تكبر بالمشاركة، وتطلع منها أفكار ولحظات جديدة، وكل واحد يختار اللي يتحفظ باسمه.</string>
+    <string name="auth_sign_in_google">كمّل بحساب Google</string>
+    <string name="auth_signing_in">بندخل دلوقتي…</string>
+    <string name="auth_privacy_note">بيانات حسابك الحقيقية بتفضل خاصة. إنت اللي بتختار اسمك الظاهر للناس.</string>
+    <string name="auth_pillar_participate">شارك، مش بس تتفرج</string>
+    <string name="auth_pillar_ripple">طلّع من اللحظة لحظات جديدة</string>
+    <string name="auth_pillar_consent">أرشيف بموافقة كل واحد</string>
+
+    <!-- Onboarding -->
+    <string name="onboarding_title">ظبّط حضورك</string>
+    <string name="onboarding_subtitle">MOMENTA بتشتغل بهوية مرنة. إيميلك بيفضل خاص ومحدش بيشوفه.</string>
+    <string name="onboarding_display_name">الاسم الظاهر</string>
+    <string name="onboarding_pseudonym">اسم مستعار (اختياري)</string>
+    <string name="onboarding_bio">كلام بسيط عنك</string>
+    <string name="onboarding_language">اللغة اللي تريحك</string>
+    <string name="onboarding_interests">اختار اهتماماتك عشان نظبّط لك النبض</string>
+    <string name="onboarding_complete_cta">يلا ندخل MOMENTA</string>
+
+    <!-- Pulse -->
+    <string name="pulse_channel_for_you">ليك</string>
+    <string name="pulse_channel_interests">على مزاجك</string>
+    <string name="pulse_channel_unexpected">حاجة جديدة</string>
+    <string name="pulse_empty_title">الدنيا هادية هنا شوية</string>
+    <string name="pulse_empty_subtitle">ابدأ أول لحظة حية أو ابعت لصحابك يشاركوك في المكان ده.</string>
+    <string name="pulse_why_prefix">ظاهرة لك عشان:</string>
+
+    <!-- Explore -->
+    <string name="explore_search_hint">دوّر على لحظة أو فكرة أو هاشتاج</string>
+    <string name="explore_all_types">كل الأنواع</string>
+
+    <!-- Moment Vocabulary -->
+    <string name="action_resonate">لمستني</string>
+    <string name="action_resonate_verb">تفاعل</string>
+    <string name="action_join">انضم</string>
+    <string name="action_joined">منضم</string>
+    <string name="action_contribute">ضيف مساهمة</string>
+    <string name="action_remix">فرّع لحظة</string>
+    <string name="action_save">احفظ</string>
+    <string name="action_saved">محفوظة</string>
+
+    <!-- Archive & Consent -->
+    <string name="archive_title">أرشيف بموافقتك</string>
+    <string name="archive_approve">موافق تتحفظ</string>
+    <string name="archive_decline">لأ، متتحفظش</string>
+    <string name="archive_pending">مستنيين ردك</string>
+    <string name="archive_read_only">أرشيف للقراية بس</string>
+
+    <!-- Theme & Language -->
+    <string name="settings_title">الإعدادات والخصوصية</string>
+    <string name="settings_appearance">الشكل والمظهر</string>
+    <string name="theme_system">زي الموبايل</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_dark">غامق</string>
+    <string name="settings_language">اللغة والاتجاه</string>
+    <string name="lang_auto">تلقائي</string>
+    <string name="lang_ar_eg">مصري</string>
+    <string name="lang_ar">العربية الفصحى</string>
+    <string name="lang_en">English</string>
+    <string name="lang_auto_hint">بيختار من لغة موبايلك والمنطقة بس — من غير ما يستخدم الموقع.</string>
+
+    <!-- Media States -->
+    <string name="media_loading">بنحمّل الصورة…</string>
+    <string name="media_load_error">معرفناش نحمّل الصورة دي.</string>
+    <string name="media_retry">دوس عشان تجرّب تاني</string>
+
+    <!-- Encrypted Chat -->
+    <string name="e2ee_badge">محادثة متشفّرة بينكم</string>
+    <string name="e2ee_preview_hidden">رسالة متشفّرة</string>
+    <string name="e2ee_safety_number_title">اتأكد من رقم الأمان</string>
+    <string name="e2ee_safety_number_desc">قارن الرقم ده مع الشخص التاني عشان تطمّن إن الرسائل متشفّرة بين أجهزتكم بس.</string>
+    <string name="e2ee_key_changed_warning">مفتاح الأمان اتغيّر. اتأكد من رقم الأمان الأول قبل ما تطمّن للرسائل الجديدة.</string>
+    <string name="e2ee_mark_verified">تمام، متأكد منه</string>
+    <string name="e2ee_verified_badge">متأكد منه</string>
+    <string name="e2ee_decrypt_error">معرفناش نفك تشفير الرسالة دي على الجهاز ده.</string>
+    <string name="chat_status_sending">بيتبعت…</string>
+    <string name="chat_status_failed">ماتبعتش — دوس تجرّب تاني</string>
+
+    <!-- AI Assistance -->
+    <string name="ai_assist_label">المساعد الهادي</string>
+    <string name="ai_assist_disclaimer">دي مجرد اقتراحات — مفيش حاجة بتتنشر من غير ما تأكّد إنت.</string>
+
+    <!-- Errors & Generic -->
+    <string name="action_retry">جرّب تاني</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_save_changes">احفظ</string>
+    <string name="action_sign_out">تسجيل الخروج</string>
+</resources>

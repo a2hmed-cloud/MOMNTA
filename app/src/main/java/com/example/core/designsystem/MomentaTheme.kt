@@ -1,12 +1,15 @@
 package com.example.core.designsystem
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -144,37 +147,79 @@ val MomentaShapes = Shapes(
     extraLarge = RoundedCornerShape(28.dp)
 )
 
-private val WarmEditorialColorScheme = darkColorScheme(
-    primary = WarmIvory,
-    onPrimary = WarmBlack,
-    primaryContainer = MutedPurpleDeep,
-    onPrimaryContainer = WarmIvory,
-    secondary = MutedPurple,
-    onSecondary = WarmBlack,
-    secondaryContainer = WarmElevatedSurface,
-    onSecondaryContainer = WarmIvory,
-    tertiary = NeutralAccent,
-    onTertiary = WarmBlack,
-    background = WarmBlack,
-    onBackground = WarmIvory,
-    surface = WarmSurface,
-    onSurface = WarmIvory,
-    surfaceVariant = WarmElevatedSurface,
-    onSurfaceVariant = WarmSecondaryText,
-    outline = WarmBorder,
-    outlineVariant = WarmBorder,
-    error = WarmDanger,
-    onError = WarmBlack
+private val DarkEditorialColorScheme = darkColorScheme(
+    primary = DarkWarmIvory,
+    onPrimary = DarkWarmBlack,
+    primaryContainer = DarkMutedPurpleDeep,
+    onPrimaryContainer = DarkWarmIvory,
+    secondary = DarkMutedPurple,
+    onSecondary = DarkWarmBlack,
+    secondaryContainer = DarkWarmElevatedSurface,
+    onSecondaryContainer = DarkWarmIvory,
+    tertiary = DarkNeutralAccent,
+    onTertiary = DarkWarmBlack,
+    background = DarkWarmBlack,
+    onBackground = DarkWarmIvory,
+    surface = DarkWarmSurface,
+    onSurface = DarkWarmIvory,
+    surfaceVariant = DarkWarmElevatedSurface,
+    onSurfaceVariant = DarkWarmSecondaryText,
+    outline = DarkWarmBorder,
+    outlineVariant = DarkWarmBorder,
+    error = DarkWarmDanger,
+    onError = DarkWarmBlack
 )
+
+private val LightEditorialColorScheme = lightColorScheme(
+    primary = LightPrimaryText,
+    onPrimary = LightSurface,
+    primaryContainer = LightMutedPurpleDeep,
+    onPrimaryContainer = LightSurface,
+    secondary = LightMutedPurple,
+    onSecondary = LightSurface,
+    secondaryContainer = LightElevatedSurface,
+    onSecondaryContainer = LightPrimaryText,
+    tertiary = LightNeutralAccent,
+    onTertiary = LightSurface,
+    background = LightBackground,
+    onBackground = LightPrimaryText,
+    surface = LightSurface,
+    onSurface = LightPrimaryText,
+    surfaceVariant = LightElevatedSurface,
+    onSurfaceVariant = LightSecondaryText,
+    outline = LightBorder,
+    outlineVariant = LightBorder,
+    error = LightDanger,
+    onError = LightSurface
+)
+
+object MomentaColors {
+    val current: MomentaPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalMomentaColors.current
+}
+
+fun resolveIsDark(themeMode: ThemeMode, systemDark: Boolean): Boolean = when (themeMode) {
+    ThemeMode.SYSTEM -> systemDark
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+}
 
 @Composable
 fun MomentaTheme(
     isArabic: Boolean = false,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    CompositionLocalProvider(LocalIsArabic provides isArabic) {
+    val palette = if (darkTheme) DarkMomentaPalette else LightMomentaPalette
+    val colorScheme = if (darkTheme) DarkEditorialColorScheme else LightEditorialColorScheme
+    CompositionLocalProvider(
+        LocalIsArabic provides isArabic,
+        LocalMomentaColors provides palette
+    ) {
         MaterialTheme(
-            colorScheme = WarmEditorialColorScheme,
+            colorScheme = colorScheme,
             typography = momentaTypography(isArabic),
             shapes = MomentaShapes,
             content = content

@@ -39,14 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.common.formatRelativeMomentTime
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
 import com.example.domain.model.AppNotification
 import com.example.domain.notifications.NotificationCategory
 import com.example.domain.notifications.NotificationIntelligenceEngine
@@ -61,6 +54,7 @@ fun NotificationsScreen(
     onMarkAllRead: () -> Unit = {},
     onOpenNotification: (AppNotification) -> Unit
 ) {
+    val palette = MomentaColors.current
     var selectedCategory by remember { mutableStateOf<NotificationCategory?>(null) }
 
     val filtered = remember(notifications, selectedCategory) {
@@ -81,7 +75,7 @@ fun NotificationsScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
@@ -97,12 +91,12 @@ fun NotificationsScreen(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = palette.primaryText)
                     }
                     Text(
                         text = if (isArabic) "الإشعارات" else "Notifications",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = WarmIvory
+                        color = palette.primaryText
                     )
                 }
                 Row {
@@ -111,14 +105,14 @@ fun NotificationsScreen(
                             onClick = onMarkAllRead,
                             modifier = Modifier.testTag("notif_mark_all_read_btn")
                         ) {
-                            Icon(Icons.Outlined.DoneAll, contentDescription = "Mark all read", tint = NeutralAccent)
+                            Icon(Icons.Outlined.DoneAll, contentDescription = "Mark all read", tint = palette.neutralAccent)
                         }
                     }
                     IconButton(
                         onClick = onOpenPreferences,
                         modifier = Modifier.testTag("notif_open_prefs_btn")
                     ) {
-                        Icon(Icons.Outlined.Tune, contentDescription = "Notification preferences", tint = WarmIvory)
+                        Icon(Icons.Outlined.Tune, contentDescription = "Notification preferences", tint = palette.primaryText)
                     }
                 }
             }
@@ -131,7 +125,7 @@ fun NotificationsScreen(
                     EditorialChip(
                         label = if (isArabic) "الكل" else "All",
                         selected = selectedCategory == null,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { selectedCategory = null }
                     )
                 }
@@ -139,7 +133,7 @@ fun NotificationsScreen(
                     EditorialChip(
                         label = cat.label(isArabic),
                         selected = selectedCategory == cat,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { selectedCategory = if (selectedCategory == cat) null else cat }
                     )
                 }
@@ -165,8 +159,8 @@ fun NotificationsScreen(
                         val isUnread = group.unreadCount > 0
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = WarmSurface,
-                            border = BorderStroke(1.dp, if (isUnread) MutedPurple.copy(alpha = 0.55f) else WarmBorder),
+                            color = palette.surface,
+                            border = BorderStroke(1.dp, if (isUnread) palette.mutedPurple.copy(alpha = 0.55f) else palette.border),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenNotification(n) }
@@ -186,29 +180,29 @@ fun NotificationsScreen(
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         if (n.descendantActivity) {
-                                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = palette.mutedPurple, modifier = Modifier.size(14.dp))
                                         }
                                         Text(
                                             text = if (group.items.size > 1) {
                                                 "${n.title} (+${group.items.size - 1})"
                                             } else n.title,
                                             style = MaterialTheme.typography.titleSmall,
-                                            color = WarmIvory
+                                            color = palette.primaryText
                                         )
                                     }
                                     Text(
                                         text = formatRelativeMomentTime(n.createdAt?.toDate()?.time ?: 0L, isArabic),
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = NeutralAccent
+                                        color = palette.neutralAccent
                                     )
                                 }
                                 if (n.body.isNotBlank()) {
-                                    Text(n.body, style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText)
+                                    Text(n.body, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                                 }
                                 if (n.descendantActivity || n.reason.isNotBlank()) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = WarmElevatedSurface
+                                        color = palette.elevatedSurface
                                     ) {
                                         Text(
                                             text = if (n.reason.isNotBlank()) {
@@ -219,7 +213,7 @@ fun NotificationsScreen(
                                                 "Descendant branch activity in your Moment lineage"
                                             },
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = NeutralAccent,
+                                            color = palette.neutralAccent,
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }

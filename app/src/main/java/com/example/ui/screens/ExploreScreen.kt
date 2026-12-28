@@ -42,18 +42,12 @@ import com.example.R
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
 import com.example.core.designsystem.TabletMomentCard
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
 import com.example.core.designsystem.momentTypeIcon
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentType
@@ -74,6 +68,7 @@ fun ExploreScreen(
     onRemix: (Moment) -> Unit,
     onSave: (Moment) -> Unit
 ) {
+    val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
     val isTablet = windowClass != MomentaWindowClass.COMPACT
     val savedIds = savedMoments.map { it.momentId }.toSet()
@@ -83,7 +78,7 @@ fun ExploreScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
@@ -92,32 +87,32 @@ fun ExploreScreen(
         ) {
             Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
                 Text(
-                    text = if (isArabic) "استكشف" else "Explore",
+                    text = stringResource(R.string.nav_explore),
                     style = MaterialTheme.typography.headlineMedium,
-                    color = WarmIvory
+                    color = palette.primaryText
                 )
                 Spacer(Modifier.height(14.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChange,
-                    placeholder = { Text(stringResource(R.string.explore_search_hint), color = WarmSecondaryText) },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = NeutralAccent) },
+                    placeholder = { Text(stringResource(R.string.explore_search_hint), color = palette.secondaryText) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.neutralAccent) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {
                             IconButton(onClick = { onQueryChange("") }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = WarmSecondaryText)
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = palette.secondaryText)
                             }
                         }
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = NeutralAccent,
-                        unfocusedBorderColor = WarmBorder,
-                        focusedTextColor = WarmIvory,
-                        unfocusedTextColor = WarmIvory,
-                        focusedContainerColor = WarmElevatedSurface,
-                        unfocusedContainerColor = WarmElevatedSurface
+                        focusedBorderColor = palette.neutralAccent,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.primaryText,
+                        unfocusedTextColor = palette.primaryText,
+                        focusedContainerColor = palette.elevatedSurface,
+                        unfocusedContainerColor = palette.elevatedSurface
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -133,7 +128,7 @@ fun ExploreScreen(
                     EditorialChip(
                         label = stringResource(R.string.explore_all_types),
                         selected = typeFilter == null,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { onTypeFilterChange(null) }
                     )
                 }
@@ -142,7 +137,7 @@ fun ExploreScreen(
                         label = type.label(isArabic),
                         selected = typeFilter == type,
                         icon = momentTypeIcon(type),
-                        accentColor = NeutralAccent,
+                        accentColor = palette.neutralAccent,
                         onClick = { onTypeFilterChange(if (typeFilter == type) null else type) }
                     )
                 }
@@ -152,7 +147,7 @@ fun ExploreScreen(
                 is UiState.Loading -> Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier.fillMaxSize()
-                ) { CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp) }
+                ) { CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp) }
 
                 is UiState.Error -> EditorialEmptyState(
                     icon = Icons.Outlined.Search,

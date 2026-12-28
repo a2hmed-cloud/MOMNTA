@@ -746,5 +746,116 @@ test("Notification preferences, interest signals, rootMomentId, group chat & sha
   );
 });
 
+test("E2EE device bundles allow public keys only, reject private keys, enforce ciphertext-only messages and block downgrade", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate(5000);
+  const validPub = "A".repeat(80);
+  const validFp = "a".repeat(64);
+  const validSig = "s".repeat(88);
+
+  // Owner publishes public bundle; peers can read; other users CANNOT overwrite
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("e2eDevices").doc("dev_alice_1").set({
+      userId: ALICE,
+      deviceId: "dev_alice_1",
+      hpkePublicKeyBase64: validPub,
+      signingPublicKeyBase64: validPub,
+      signingFingerprint: validFp,
+      protocol: "TINK_HPKE_V1",
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE).collection("e2eDevices").doc("dev_alice_1").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("e2eDevices").doc("dev_evil").set({
+      userId: ALICE,
+      deviceId: "dev_evil",
+      hpkePublicKeyBase64: validPub,
+      signingPublicKeyBase64: validPub,
+      signingFingerprint: validFp,
+      protocol: "TINK_HPKE_V1",
+      updatedAt: ts,
+    })
+  );
+
+  // Strict hasOnly rejects any extra/private key field
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("e2eDevices").doc("dev_alice_bad").set({
+      userId: ALICE,
+      deviceId: "dev_alice_bad",
+      hpkePublicKeyBase64: validPub,
+      signingPublicKeyBase64: validPub,
+      signingFingerprint: validFp,
+      protocol: "TINK_HPKE_V1",
+      privateKey: "NEVER_ALLOWED",
+      updatedAt: ts,
+    })
+  );
+
+  // Encrypted conversation anti-downgrade
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("dm_e2ee").set({
+      memberUids: [ALICE, BOB].sort(),
+      memberNames: ["Alice", "Bob"],
+      title: "Encrypted Chat",
+      lastMessagePreview: "",
+      conversationKind: "DIRECT",
+      encrypted: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("dm_e2ee").update({
+      encrypted: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Encrypted message MUST contain placeholder body & valid Tink envelope; plaintext rejected
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("dm_e2ee").collection("messages").doc("msg_enc_1").set({
+      conversationId: "dm_e2ee",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "[Encrypted message]",
+      memberUids: [ALICE, BOB].sort(),
+      readByUids: [ALICE],
+      messageType: "TEXT",
+      encrypted: true,
+      encryptionProtocol: "TINK_HPKE_V1",
+      senderDeviceId: "dev_alice_1",
+      senderSigningKeyFp: validFp,
+      cipherEnvelopes: { dev_alice_1: validPub, dev_bob_1: validPub },
+      signature: validSig,
+      clientMessageId: "msg_enc_1",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("dm_e2ee").collection("messages").doc("msg_enc_leak").set({
+      conversationId: "dm_e2ee",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "ACCIDENTAL_PLAINTEXT_LEAK",
+      memberUids: [ALICE, BOB].sort(),
+      readByUids: [ALICE],
+      messageType: "TEXT",
+      encrypted: true,
+      encryptionProtocol: "TINK_HPKE_V1",
+      senderDeviceId: "dev_alice_1",
+      senderSigningKeyFp: validFp,
+      cipherEnvelopes: { dev_alice_1: validPub, dev_bob_1: validPub },
+      signature: validSig,
+      clientMessageId: "msg_enc_leak",
+      createdAt: ts,
+    })
+  );
+});
+
+
 
 

@@ -3,7 +3,6 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -55,7 +54,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -70,15 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialSecondaryButton
 import com.example.core.designsystem.LifecyclePill
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.MutedPurpleDeep
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
 import com.example.domain.model.Moment
 import com.example.domain.ripple.RippleMapNodeLayout
 import com.example.domain.ripple.RippleThreadRow
@@ -88,12 +78,6 @@ import kotlin.math.roundToInt
 
 enum class RippleViewMode { THREAD, MIND_MAP }
 
-/**
- * Dual-mode Ripple Exploration Experience:
- * - THREAD: Collapsible hierarchical lineage view with connecting lines & hidden counts.
- *           Double-tapping any Ripple smoothly jumps into MIND_MAP centered on that node.
- * - MIND_MAP: Pan/zoom spatial tree preserving parent-child attribution & root context.
- */
 @Composable
 fun RippleExplorationScreen(
     isArabic: Boolean,
@@ -108,6 +92,7 @@ fun RippleExplorationScreen(
     onBack: () -> Unit,
     onOpenMoment: (String) -> Unit
 ) {
+    val palette = MomentaColors.current
     var mode by remember { mutableStateOf(initialMode) }
     var focusedMomentId by remember(initialFocusId, rootMoment?.id) {
         mutableStateOf(initialFocusId.ifBlank { rootMoment?.id.orEmpty() })
@@ -135,9 +120,8 @@ fun RippleExplorationScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
-        // Header + Mode toggle
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -150,13 +134,13 @@ fun RippleExplorationScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("ripple_explorer_back_btn")) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = palette.primaryText)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (isArabic) "استكشاف الآثار المتتابعة" else "Ripple Lineage",
                         style = MaterialTheme.typography.titleLarge,
-                        color = WarmIvory,
+                        color = palette.primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -168,7 +152,7 @@ fun RippleExplorationScreen(
                                 "${treeRoot.descendantCount} connected branches"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeutralAccent
+                            color = palette.neutralAccent
                         )
                     }
                 }
@@ -186,7 +170,7 @@ fun RippleExplorationScreen(
                 label = if (isArabic) "تسلسل هرمي" else "Thread",
                 selected = mode == RippleViewMode.THREAD,
                 icon = Icons.Rounded.AccountTree,
-                accentColor = MutedPurple,
+                accentColor = palette.mutedPurple,
                 onClick = { mode = RippleViewMode.THREAD },
                 modifier = Modifier.testTag("ripple_mode_thread_btn")
             )
@@ -194,17 +178,17 @@ fun RippleExplorationScreen(
                 label = if (isArabic) "خريطة ذهنية" else "Mind Map",
                 selected = mode == RippleViewMode.MIND_MAP,
                 icon = Icons.Rounded.Hub,
-                accentColor = MutedPurple,
+                accentColor = palette.mutedPurple,
                 onClick = { mode = RippleViewMode.MIND_MAP },
                 modifier = Modifier.testTag("ripple_mode_map_btn")
             )
         }
         Spacer(Modifier.height(4.dp))
-        HorizontalDivider(color = WarmBorder)
+        HorizontalDivider(color = palette.border)
 
         if (treeRoot == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp)
+                CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp)
             }
             return
         }
@@ -230,7 +214,7 @@ fun RippleExplorationScreen(
                                 "Tap to open Moment · Double-tap any Ripple to jump into the Mind Map."
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = WarmSecondaryText,
+                            color = palette.secondaryText,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
@@ -291,32 +275,32 @@ fun RippleThreadNodeItem(
     onOpen: (String) -> Unit,
     onDoubleTapToMap: (String) -> Unit
 ) {
+    val palette = MomentaColors.current
     val node = row.node
     val visualDepth = node.depth.coerceAtMost(4)
     val indentDp = (visualDepth * 22).dp
     val accentColor = when (visualDepth) {
-        0 -> WarmIvory
-        1 -> MutedPurple
-        2 -> NeutralAccent
-        else -> WarmSecondaryText
+        0 -> palette.primaryText
+        1 -> palette.mutedPurple
+        2 -> palette.neutralAccent
+        else -> palette.secondaryText
     }
     val cardBg = when {
-        isFocused -> MutedPurpleDeep.copy(alpha = 0.28f)
-        node.depth == 0 -> WarmElevatedSurface
-        else -> WarmSurface
+        isFocused -> palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.28f else 0.14f)
+        node.depth == 0 -> palette.elevatedSurface
+        else -> palette.surface
     }
     val borderColor = when {
-        isFocused -> MutedPurple
-        isAncestor -> NeutralAccent.copy(alpha = 0.55f)
-        node.depth == 0 -> NeutralAccent.copy(alpha = 0.5f)
-        else -> WarmBorder
+        isFocused -> palette.mutedPurple
+        isAncestor -> palette.neutralAccent.copy(alpha = 0.55f)
+        node.depth == 0 -> palette.neutralAccent.copy(alpha = 0.5f)
+        else -> palette.border
     }
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
     ) {
-        // Hierarchy connector lines for nested branches
         if (node.depth > 0) {
             Box(
                 modifier = Modifier
@@ -325,7 +309,7 @@ fun RippleThreadNodeItem(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val stepPx = size.width / visualDepth.coerceAtLeast(1)
-                    val lineColor = WarmBorder.copy(alpha = 0.9f)
+                    val lineColor = palette.border.copy(alpha = 0.9f)
                     for (d in 1 until visualDepth) {
                         if (d in row.activeContinuationDepths) {
                             val x = (d - 0.5f) * stepPx
@@ -418,12 +402,12 @@ fun RippleThreadNodeItem(
                         if (row.hiddenDescendantsCount > 0) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MutedPurple.copy(alpha = 0.22f)
+                                color = palette.mutedPurple.copy(alpha = 0.2f)
                             ) {
                                 Text(
                                     text = if (isArabic) "+${row.hiddenDescendantsCount} مخفي" else "+${row.hiddenDescendantsCount} hidden",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = WarmIvory,
+                                    color = palette.primaryText,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
                                 )
                             }
@@ -432,7 +416,7 @@ fun RippleThreadNodeItem(
                     Text(
                         text = node.moment.title,
                         style = if (node.depth == 0) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                        color = WarmIvory,
+                        color = palette.primaryText,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -440,7 +424,7 @@ fun RippleThreadNodeItem(
                         Text(
                             text = if (isArabic) "من: ${node.moment.originTitle}" else "From: ${node.moment.originTitle}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = WarmSecondaryText,
+                            color = palette.secondaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -464,6 +448,7 @@ private fun RippleMindMapCanvas(
     onOpenMoment: (String) -> Unit,
     onReturnToThread: (String) -> Unit
 ) {
+    val palette = MomentaColors.current
     val layout = remember(root) { RippleTreeEngine.computeMindMapLayout(root) }
     val ancestorIds = remember(root, focusedMomentId) {
         RippleTreeEngine.findAncestorIds(root, focusedMomentId)
@@ -479,7 +464,7 @@ private fun RippleMindMapCanvas(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF131211))
+            .background(palette.subtleSurface)
     ) {
         val viewportW = constraints.maxWidth.toFloat()
         val viewportH = constraints.maxHeight.toFloat()
@@ -518,7 +503,6 @@ private fun RippleMindMapCanvas(
                     )
                     .size(width = layout.canvasWidth.dp, height = layout.canvasHeight.dp)
             ) {
-                // Curved spatial connector edges
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     layout.edges.forEach { edge ->
                         val isActivePath = edge.toId == focusedMomentId ||
@@ -536,13 +520,12 @@ private fun RippleMindMapCanvas(
                         }
                         drawPath(
                             path = path,
-                            color = if (isActivePath) MutedPurple else WarmBorder.copy(alpha = 0.85f),
+                            color = if (isActivePath) palette.mutedPurple else palette.border,
                             style = Stroke(width = if (isActivePath) 4.5f else 2.5f, cap = StrokeCap.Round)
                         )
                     }
                 }
 
-                // Interactive nodes
                 layout.nodes.forEach { item ->
                     val isRoot = item.node.depth == 0
                     val isSelected = item.node.moment.id == focusedMomentId
@@ -553,17 +536,17 @@ private fun RippleMindMapCanvas(
                     Surface(
                         shape = RoundedCornerShape(if (isRoot) 16.dp else 12.dp),
                         color = when {
-                            isSelected -> MutedPurpleDeep.copy(alpha = 0.55f)
-                            isRoot -> WarmElevatedSurface
-                            else -> WarmSurface
+                            isSelected -> palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.55f else 0.16f)
+                            isRoot -> palette.elevatedSurface
+                            else -> palette.surface
                         },
                         border = BorderStroke(
                             width = if (isSelected || isRoot) 2.dp else 1.dp,
                             color = when {
-                                isSelected -> MutedPurple
-                                isAncestor -> NeutralAccent
-                                isRoot -> WarmIvory.copy(alpha = 0.65f)
-                                else -> WarmBorder
+                                isSelected -> palette.mutedPurple
+                                isAncestor -> palette.neutralAccent
+                                isRoot -> palette.primaryText.copy(alpha = 0.65f)
+                                else -> palette.border
                             }
                         ),
                         modifier = Modifier
@@ -584,7 +567,7 @@ private fun RippleMindMapCanvas(
                                     if (isArabic) "الجيل ${item.node.depth} · ${item.node.moment.ownerDisplayName}" else "G${item.node.depth} · ${item.node.moment.ownerDisplayName}"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isRoot) NeutralAccent else MutedPurple,
+                                color = if (isRoot) palette.neutralAccent else palette.mutedPurple,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -592,14 +575,14 @@ private fun RippleMindMapCanvas(
                                 text = item.node.moment.title,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = if (isSelected || isRoot) FontWeight.SemiBold else FontWeight.Medium,
-                                color = WarmIvory,
+                                color = palette.primaryText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = item.node.moment.momentTypeEnum.label(isArabic),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WarmSecondaryText
+                                color = palette.secondaryText
                             )
                         }
                     }
@@ -607,37 +590,35 @@ private fun RippleMindMapCanvas(
             }
         }
 
-        // Spatial controls (Zoom -, Zoom +, Recenter)
         Column(
             verticalArrangement = Arrangement.spacedBy(4.dp),
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(12.dp)
         ) {
-            Surface(shape = CircleShape, color = WarmSurface.copy(alpha = 0.92f), border = BorderStroke(1.dp, WarmBorder)) {
+            Surface(shape = CircleShape, color = palette.surface.copy(alpha = 0.94f), border = BorderStroke(1.dp, palette.border)) {
                 IconButton(onClick = { scale = (scale * 1.2f).coerceAtMost(2.2f) }) {
-                    Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = WarmIvory)
+                    Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = palette.primaryText)
                 }
             }
-            Surface(shape = CircleShape, color = WarmSurface.copy(alpha = 0.92f), border = BorderStroke(1.dp, WarmBorder)) {
+            Surface(shape = CircleShape, color = palette.surface.copy(alpha = 0.94f), border = BorderStroke(1.dp, palette.border)) {
                 IconButton(onClick = { scale = (scale / 1.2f).coerceAtLeast(0.45f) }) {
-                    Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = WarmIvory)
+                    Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = palette.primaryText)
                 }
             }
-            Surface(shape = CircleShape, color = WarmSurface.copy(alpha = 0.92f), border = BorderStroke(1.dp, WarmBorder)) {
+            Surface(shape = CircleShape, color = palette.surface.copy(alpha = 0.94f), border = BorderStroke(1.dp, palette.border)) {
                 IconButton(onClick = { centerOn(focusedLayout) }) {
-                    Icon(Icons.Outlined.CenterFocusStrong, contentDescription = "Focus selected", tint = MutedPurple)
+                    Icon(Icons.Outlined.CenterFocusStrong, contentDescription = "Focus selected", tint = palette.mutedPurple)
                 }
             }
         }
 
-        // Context bar for the currently focused node
         if (focusedLayout != null) {
             val focused = focusedLayout.node
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = WarmSurface.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, MutedPurple.copy(alpha = 0.55f)),
+                color = palette.surface.copy(alpha = 0.96f),
+                border = BorderStroke(1.dp, palette.mutedPurple.copy(alpha = 0.55f)),
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(16.dp)
@@ -660,12 +641,12 @@ private fun RippleMindMapCanvas(
                                 if (isArabic) "الجيل ${focused.depth} · ${focused.moment.ownerDisplayName}" else "Gen ${focused.depth} · ${focused.moment.ownerDisplayName}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = MutedPurple
+                            color = palette.mutedPurple
                         )
                         Text(
                             text = focused.moment.title,
                             style = MaterialTheme.typography.titleMedium,
-                            color = WarmIvory,
+                            color = palette.primaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -677,7 +658,7 @@ private fun RippleMindMapCanvas(
                         )
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = WarmIvory,
+                            color = palette.primaryText,
                             modifier = Modifier
                                 .minimumInteractiveComponentSize()
                                 .clickable { onOpenMoment(focused.moment.id) }
@@ -688,11 +669,11 @@ private fun RippleMindMapCanvas(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
-                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = WarmBlack, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.OpenInNew, contentDescription = null, tint = palette.onPrimaryButton, modifier = Modifier.size(16.dp))
                                 Text(
                                     text = if (isArabic) "فتح" else "Open",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = WarmBlack
+                                    color = palette.onPrimaryButton
                                 )
                             }
                         }

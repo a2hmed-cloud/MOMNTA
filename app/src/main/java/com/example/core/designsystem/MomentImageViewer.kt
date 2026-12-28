@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -49,7 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.data.repository.FS_MEDIA_SCHEME
 
@@ -61,9 +64,15 @@ data class MomentImageViewerData(
     val openMomentId: String? = null
 )
 
+private sealed interface ViewerLoadState {
+    data object Loading : ViewerLoadState
+    data class Loaded(val bitmap: android.graphics.Bitmap) : ViewerLoadState
+    data object Error : ViewerLoadState
+}
+
 /**
  * Full-screen uncropped media viewer with pinch/pan zoom, double-tap reset,
- * and readable editorial caption overlay.
+ * loading/error/retry states, and readable editorial caption overlay.
  */
 @Composable
 fun MomentImageViewerDialog(
@@ -72,9 +81,14 @@ fun MomentImageViewerDialog(
     onDismiss: () -> Unit,
     onOpenMoment: ((String) -> Unit)? = null
 ) {
+    val palette = MomentaColors.current
     var scale by remember(data.imageKey) { mutableFloatStateOf(1f) }
     var offset by remember(data.imageKey) { mutableStateOf(Offset.Zero) }
     var showChrome by remember(data.imageKey) { mutableStateOf(true) }
+    var retryKey by remember(data.imageKey) { mutableIntStateOf(0) }
+
+    // Full-screen photo stage stays clean dark matte so photographs read without glare.
+    val stageColor = Color(0xFF0A0A09)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -86,10 +100,9 @@ fun MomentImageViewerDialog(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0A09))
+                .background(stageColor)
                 .testTag("image_viewer_overlay")
         ) {
-            // Zoomable/pannable image stage
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -135,23 +148,29 @@ fun MomentImageViewerDialog(
 
                 if (data.imageKey.startsWith(FS_MEDIA_SCHEME)) {
                     val loader = LocalFirestoreMediaLoader.current
-                    val bitmapState = produceState<android.graphics.Bitmap?>(
-                        initialValue = null,
+                    val loadState by produceState<ViewerLoadState>(
+                        initialValue = ViewerLoadState.Loading,
                         key1 = data.imageKey,
-                        key2 = loader
+                        key2 = loader,
+                        key3 = retryKey
                     ) {
-                        value = loader?.loadMediaBitmap(data.imageKey)
+                        value = ViewerLoadState.Loading
+                        val bmp = loader?.loadMediaBitmap(data.imageKey)
+                        value = if (bmp != null && !bmp.isRecycled) {
+                            ViewerLoadState.Loaded(bmp)
+                        } else {
+                            ViewerLoadState.Error
+                        }
                     }
-                    val bmp = bitmapState.value
-                    if (bmp != null && !bmp.isRecycled) {
-                        Image(
-                            bitmap = bmp.asImageBitmap(),
+                    when (val s = loadState) {
+                        ViewerLoadState.Loading -> CircularProgressIndicator(color = DarkNeutralAccent, strokeWidth = 2.dp)
+                        is ViewerLoadState.Loaded -> Image(
+                            bitmap = s.bitmap.asImageBitmap(),
                             contentDescription = data.title,
                             contentScale = ContentScale.Fit,
                             modifier = imageMod
                         )
-                    } else {
-                        CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp)
+                        ViewerLoadState.Error -> MediaErrorPlaceholder(onRetry = { retryKey++ })
                     }
                 } else {
                     val fallbackRes = when (data.imageKey) {
@@ -170,20 +189,39 @@ fun MomentImageViewerDialog(
                             data.imageKey.startsWith("http") -> data.imageKey
                         else -> R.drawable.img_moment_studio
                     }
-                    val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null
-                    AsyncImage(
-                        model = model,
-                        contentDescription = data.title,
-                        placeholder = previewPainter,
-                        error = previewPainter,
-                        contentScale = ContentScale.Fit,
-                        modifier = imageMod
-                    )
+                    if (LocalInspectionMode.current) {
+                        Image(
+                            painter = painterResource(fallbackRes),
+                            contentDescription = data.title,
+                            contentScale = ContentScale.Fit,
+                            modifier = imageMod
+                        )
+                    } else {
+                        val context = LocalContext.current
+                        val request = remember(context, model, retryKey) {
+                            ImageRequest.Builder(context)
+                                .data(model)
+                                .crossfade(true)
+                                .setParameter("retry_key", retryKey)
+                                .build()
+                        }
+                        SubcomposeAsyncImage(
+                            model = request,
+                            contentDescription = data.title,
+                            contentScale = ContentScale.Fit,
+                            loading = {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    CircularProgressIndicator(color = DarkNeutralAccent, strokeWidth = 2.dp)
+                                }
+                            },
+                            error = { MediaErrorPlaceholder(onRetry = { retryKey++ }) },
+                            modifier = imageMod
+                        )
+                    }
                 }
             }
 
             if (showChrome) {
-                // Top close control bar
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -209,7 +247,7 @@ fun MomentImageViewerDialog(
                             Icon(
                                 imageVector = Icons.Outlined.Close,
                                 contentDescription = if (isArabic) "إغلاق" else "Close",
-                                tint = WarmIvory,
+                                tint = DarkWarmIvory,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -219,7 +257,7 @@ fun MomentImageViewerDialog(
                         EditorialChip(
                             label = if (isArabic) "إعادة الضبط" else "Reset zoom",
                             selected = true,
-                            accentColor = NeutralAccent,
+                            accentColor = palette.neutralAccent,
                             onClick = {
                                 scale = 1f
                                 offset = Offset.Zero
@@ -228,7 +266,6 @@ fun MomentImageViewerDialog(
                     }
                 }
 
-                // Bottom readable caption overlay
                 Column(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -246,14 +283,14 @@ fun MomentImageViewerDialog(
                         EditorialChip(
                             label = data.badge,
                             selected = true,
-                            accentColor = MutedPurple
+                            accentColor = DarkMutedPurple
                         )
                     }
                     if (data.title.isNotBlank()) {
                         Text(
                             text = data.title,
                             style = MaterialTheme.typography.titleLarge,
-                            color = WarmIvory,
+                            color = DarkWarmIvory,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -262,7 +299,7 @@ fun MomentImageViewerDialog(
                         Text(
                             text = data.subtitle,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = WarmSecondaryText,
+                            color = DarkWarmSecondaryText,
                             maxLines = 4,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -274,7 +311,7 @@ fun MomentImageViewerDialog(
                             label = if (isArabic) "فتح اللحظة" else "Open Moment",
                             selected = true,
                             icon = Icons.Outlined.OpenInFull,
-                            accentColor = NeutralAccent,
+                            accentColor = DarkNeutralAccent,
                             onClick = {
                                 onDismiss()
                                 onOpenMoment(targetId)

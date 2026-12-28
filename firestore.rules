@@ -279,6 +279,16 @@ service cloud.firestore {
              isValidServerTs(data.createdAt);
     }
 
+    function isValidE2eeDeviceBundle(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.deviceId is string && data.deviceId.size() > 0 && data.deviceId.size() <= 128 &&
+             data.protocol == 'TINK_HPKE_V1' &&
+             data.hpkePublicKeyBase64 is string && data.hpkePublicKeyBase64.size() >= 40 && data.hpkePublicKeyBase64.size() <= 4096 &&
+             data.signingPublicKeyBase64 is string && data.signingPublicKeyBase64.size() >= 40 && data.signingPublicKeyBase64.size() <= 4096 &&
+             data.signingFingerprint is string && data.signingFingerprint.size() == 64 &&
+             isValidServerTs(data.updatedAt);
+    }
+
     function isValidConversation(data) {
       return data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
              data.memberUids[0] is string &&
@@ -286,6 +296,7 @@ service cloud.firestore {
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              isOptString(data, 'lastMessagePreview', 200) &&
              (!('conversationKind' in data) || data.conversationKind in ['DIRECT', 'GROUP']) &&
+             (!('encrypted' in data) || data.encrypted is bool) &&
              isOptString(data, 'originMomentId', 128) &&
              isValidServerTs(data.createdAt) &&
              isValidServerTs(data.updatedAt);
@@ -305,6 +316,21 @@ service cloud.firestore {
              isOptString(data, 'sharedMomentType', 40) &&
              (!('sharedMomentVisibility' in data) || data.sharedMomentVisibility in ['PUBLIC', 'CONNECTIONS', 'INVITE_ONLY']) &&
              (!('sharedRipple' in data) || data.sharedRipple is bool) &&
+             (!('encrypted' in data) || data.encrypted is bool) &&
+             isOptString(data, 'encryptionProtocol', 40) &&
+             isOptString(data, 'senderDeviceId', 128) &&
+             isOptString(data, 'senderSigningKeyFp', 64) &&
+             (!('cipherEnvelopes' in data) || (data.cipherEnvelopes is map && data.cipherEnvelopes.size() >= 1 && data.cipherEnvelopes.size() <= 40)) &&
+             isOptString(data, 'signature', 1024) &&
+             isOptString(data, 'clientMessageId', 128) &&
+             (!('encrypted' in data) || data.encrypted == false || (
+               data.body == '[Encrypted message]' &&
+               data.encryptionProtocol == 'TINK_HPKE_V1' &&
+               data.senderDeviceId is string && data.senderDeviceId.size() > 0 &&
+               data.senderSigningKeyFp is string && data.senderSigningKeyFp.size() == 64 &&
+               data.cipherEnvelopes is map && data.cipherEnvelopes.size() >= 1 &&
+               data.signature is string && data.signature.size() >= 40
+             )) &&
              isValidServerTs(data.createdAt);
     }
 
@@ -363,6 +389,20 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'pseudonym', 'bio', 'avatarUrl', 'language', 'interests', 'momentsCount', 'contributionsCount', 'remixesCount', 'onboardingComplete', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Public-only E2EE device key bundles (strict hasOnly blocks any private key upload)
+      match /e2eDevices/{deviceId} {
+        allow get, list: if isSignedIn() && isValidId(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 isValidId(deviceId) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().deviceId == deviceId &&
+                                 incoming().keys().hasAll(['userId', 'deviceId', 'hpkePublicKeyBase64', 'signingPublicKeyBase64', 'signingFingerprint', 'protocol', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'deviceId', 'hpkePublicKeyBase64', 'signingPublicKeyBase64', 'signingFingerprint', 'protocol', 'updatedAt']) &&
+                                 isValidE2eeDeviceBundle(incoming());
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(deviceId);
+      }
 
       // Owner-only private PII & preferences
       match /private/{docId} {
@@ -740,7 +780,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                        incoming().keys().hasAll(['memberUids', 'title', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'conversationKind', 'originMomentId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'conversationKind', 'encrypted', 'originMomentId', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming());
 
       allow update: if isSignedIn() &&
@@ -749,7 +789,8 @@ service cloud.firestore {
                        request.auth.uid in existing().memberUids &&
                        incoming().memberUids == existing().memberUids &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'updatedAt']);
+                       (!('encrypted' in existing()) || existing().encrypted == false || incoming().encrypted == true) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'encrypted', 'updatedAt']);
 
       // Messages with denormalized memberUids (no parent get() needed on list)
       match /messages/{messageId} {
@@ -763,7 +804,7 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'encrypted', 'encryptionProtocol', 'senderDeviceId', 'senderSigningKeyFp', 'cipherEnvelopes', 'signature', 'clientMessageId', 'createdAt']) &&
                          isValidMessage(incoming());
 
         allow update: if isSignedIn() &&

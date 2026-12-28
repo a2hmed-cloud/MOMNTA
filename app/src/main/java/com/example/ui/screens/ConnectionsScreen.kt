@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.GroupAdd
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.PersonAdd
 import androidx.compose.material.icons.outlined.Search
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -62,15 +62,9 @@ import com.example.core.common.formatRelativeMomentTime
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
@@ -100,11 +94,15 @@ fun ConnectionsScreen(
     selectedConversationMessages: List<ChatMessage> = emptyList(),
     onSelectConversationForSplit: (String?) -> Unit = {},
     onSendSplitMessage: (Conversation, String) -> Unit = { _, _ -> },
+    onRetrySplitMessage: (Conversation, ChatMessage) -> Unit = { _, _ -> },
     onShareMomentInSplit: (Conversation, Moment, String) -> Unit = { _, _, _ -> },
     onMarkSplitRead: (String, List<ChatMessage>) -> Unit = { _, _ -> },
+    onLoadPeerVerification: (String, (PeerVerificationInfo?) -> Unit) -> Unit = { _, cb -> cb(null) },
+    onMarkPeerVerified: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onOpenMoment: (String) -> Unit = {},
     onReportUser: (String, String) -> Unit = { _, _ -> }
 ) {
+    val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
     val isExpanded = windowClass == MomentaWindowClass.EXPANDED
 
@@ -123,17 +121,17 @@ fun ConnectionsScreen(
         if (q.isEmpty()) conversations
         else conversations.filter { conv ->
             val title = SocialRepository.resolveConversationTitle(conv, currentUserId).lowercase()
-            title.contains(q) || conv.lastMessagePreview.lowercase().contains(q)
+            title.contains(q) || (!conv.encrypted && conv.lastMessagePreview.lowercase().contains(q))
         }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NeutralAccent,
-        unfocusedBorderColor = WarmBorder,
-        focusedTextColor = WarmIvory,
-        unfocusedTextColor = WarmIvory,
-        focusedContainerColor = WarmElevatedSurface,
-        unfocusedContainerColor = WarmElevatedSurface
+        focusedBorderColor = palette.neutralAccent,
+        unfocusedBorderColor = palette.border,
+        focusedTextColor = palette.primaryText,
+        unfocusedTextColor = palette.primaryText,
+        focusedContainerColor = palette.elevatedSurface,
+        unfocusedContainerColor = palette.elevatedSurface
     )
 
     val listContent: @Composable (Modifier) -> Unit = { listMod ->
@@ -148,7 +146,7 @@ fun ConnectionsScreen(
                 Text(
                     text = if (isArabic) "الروابط والمحادثات" else "Connections",
                     style = MaterialTheme.typography.headlineMedium,
-                    color = WarmIvory
+                    color = palette.primaryText
                 )
                 if (selectedTab == 2 && accepted.isNotEmpty()) {
                     IconButton(
@@ -158,7 +156,7 @@ fun ConnectionsScreen(
                         Icon(
                             imageVector = Icons.Outlined.GroupAdd,
                             contentDescription = if (isArabic) "محادثة جماعية جديدة" else "New group chat",
-                            tint = MutedPurple
+                            tint = palette.mutedPurple
                         )
                     }
                 }
@@ -171,21 +169,21 @@ fun ConnectionsScreen(
                 EditorialChip(
                     label = if (isArabic) "الروابط (${accepted.size})" else "People (${accepted.size})",
                     selected = selectedTab == 0,
-                    accentColor = MutedPurple,
+                    accentColor = palette.mutedPurple,
                     onClick = { selectedTab = 0 },
                     modifier = Modifier.testTag("connections_tab_people")
                 )
                 EditorialChip(
                     label = if (isArabic) "الطلبات (${pendingIncoming.size})" else "Requests (${pendingIncoming.size})",
                     selected = selectedTab == 1,
-                    accentColor = MutedPurple,
+                    accentColor = palette.mutedPurple,
                     onClick = { selectedTab = 1 },
                     modifier = Modifier.testTag("connections_tab_requests")
                 )
                 EditorialChip(
                     label = if (isArabic) "المحادثات (${conversations.size})" else "Messages (${conversations.size})",
                     selected = selectedTab == 2,
-                    accentColor = MutedPurple,
+                    accentColor = palette.mutedPurple,
                     onClick = { selectedTab = 2 },
                     modifier = Modifier.testTag("connections_tab_messages")
                 )
@@ -198,14 +196,14 @@ fun ConnectionsScreen(
                     placeholder = {
                         Text(
                             text = if (isArabic) "ابحث في المحادثات…" else "Search conversations…",
-                            color = WarmSecondaryText
+                            color = palette.secondaryText
                         )
                     },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = NeutralAccent) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = palette.neutralAccent) },
                     trailingIcon = {
                         if (conversationQuery.isNotEmpty()) {
                             IconButton(onClick = { conversationQuery = "" }) {
-                                Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = WarmSecondaryText)
+                                Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = palette.secondaryText)
                             }
                         }
                     },
@@ -240,7 +238,7 @@ fun ConnectionsScreen(
                                     Text(
                                         text = if (isArabic) "روابطك" else "Connected",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = NeutralAccent
+                                        color = palette.neutralAccent
                                     )
                                 }
                                 items(accepted, key = { it.id }) { edge ->
@@ -248,8 +246,8 @@ fun ConnectionsScreen(
                                     val otherName = if (edge.requesterId == currentUserId) edge.targetName else edge.requesterName
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = WarmSurface,
-                                        border = BorderStroke(1.dp, WarmBorder),
+                                        color = palette.surface,
+                                        border = BorderStroke(1.dp, palette.border),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -258,15 +256,15 @@ fun ConnectionsScreen(
                                             modifier = Modifier.padding(14.dp)
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(otherName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = WarmIvory)
-                                                Text(if (isArabic) "رابط موثوق" else "Connected", style = MaterialTheme.typography.labelSmall, color = NeutralAccent)
+                                                Text(otherName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
+                                                Text(if (isArabic) "رابط موثوق" else "Connected", style = MaterialTheme.typography.labelSmall, color = palette.neutralAccent)
                                             }
                                             Row {
                                                 IconButton(onClick = { onMessageUser(otherId, otherName.ifBlank { "Member" }) }) {
-                                                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Message", tint = WarmIvory)
+                                                    Icon(Icons.Outlined.ChatBubbleOutline, contentDescription = "Message", tint = palette.primaryText)
                                                 }
                                                 IconButton(onClick = { onBlockUser(otherId) }) {
-                                                    Icon(Icons.Outlined.Block, contentDescription = "Block", tint = WarmSecondaryText)
+                                                    Icon(Icons.Outlined.Block, contentDescription = "Block", tint = palette.secondaryText)
                                                 }
                                             }
                                         }
@@ -279,14 +277,14 @@ fun ConnectionsScreen(
                                     Text(
                                         text = if (isArabic) "أشخاص على MOMENTA" else "Discover people",
                                         style = MaterialTheme.typography.labelLarge,
-                                        color = NeutralAccent
+                                        color = palette.neutralAccent
                                     )
                                 }
                                 items(suggestions, key = { it.userId }) { profile ->
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = WarmSurface,
-                                        border = BorderStroke(1.dp, WarmBorder),
+                                        color = palette.surface,
+                                        border = BorderStroke(1.dp, palette.border),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -295,19 +293,19 @@ fun ConnectionsScreen(
                                             modifier = Modifier.padding(14.dp)
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(profile.displayName, style = MaterialTheme.typography.titleMedium, color = WarmIvory)
+                                                Text(profile.displayName, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
                                                 if (profile.pseudonym.isNotBlank()) {
-                                                    Text("@${profile.pseudonym}", style = MaterialTheme.typography.labelSmall, color = WarmSecondaryText)
+                                                    Text("@${profile.pseudonym}", style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
                                                 }
                                                 if (profile.bio.isNotBlank()) {
-                                                    Text(profile.bio, style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText, maxLines = 2)
+                                                    Text(profile.bio, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 2)
                                                 }
                                             }
                                             IconButton(
                                                 onClick = { onSendRequest(profile) },
                                                 modifier = Modifier.testTag("connect_btn_${profile.userId}")
                                             ) {
-                                                Icon(Icons.Outlined.PersonAdd, contentDescription = "Request connection", tint = MutedPurple)
+                                                Icon(Icons.Outlined.PersonAdd, contentDescription = "Request connection", tint = palette.mutedPurple)
                                             }
                                         }
                                     }
@@ -316,13 +314,13 @@ fun ConnectionsScreen(
                             if (blocks.isNotEmpty()) {
                                 item {
                                     Spacer(Modifier.height(8.dp))
-                                    Text(if (isArabic) "المحظورون" else "Blocked", style = MaterialTheme.typography.labelLarge, color = WarmSecondaryText)
+                                    Text(if (isArabic) "المحظورون" else "Blocked", style = MaterialTheme.typography.labelLarge, color = palette.secondaryText)
                                 }
                                 items(blocks, key = { it.id }) { block ->
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
-                                        color = WarmSurface,
-                                        border = BorderStroke(1.dp, WarmBorder),
+                                        color = palette.surface,
+                                        border = BorderStroke(1.dp, palette.border),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
@@ -330,7 +328,7 @@ fun ConnectionsScreen(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             modifier = Modifier.padding(12.dp)
                                         ) {
-                                            Text(block.blockedId.take(16), style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText)
+                                            Text(block.blockedId.take(16), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                                             EditorialChip(label = if (isArabic) "إلغاء الحظر" else "Unblock", onClick = { onUnblockUser(block.blockedId) })
                                         }
                                     }
@@ -352,23 +350,23 @@ fun ConnectionsScreen(
                             items(pendingIncoming, key = { it.id }) { edge ->
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = WarmSurface,
-                                    border = BorderStroke(1.dp, WarmBorder),
+                                    color = palette.surface,
+                                    border = BorderStroke(1.dp, palette.border),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
                                         verticalArrangement = Arrangement.spacedBy(10.dp),
                                         modifier = Modifier.padding(14.dp)
                                     ) {
-                                        Text(edge.requesterName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = WarmIvory)
+                                        Text(edge.requesterName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
                                         if (edge.note.isNotBlank()) {
-                                            Text(edge.note, style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText)
+                                            Text(edge.note, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                                         }
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             EditorialChip(
                                                 label = if (isArabic) "قبول" else "Accept",
                                                 selected = true,
-                                                accentColor = MutedPurple,
+                                                accentColor = palette.mutedPurple,
                                                 onClick = { onAcceptRequest(edge.id) }
                                             )
                                             EditorialChip(
@@ -401,8 +399,8 @@ fun ConnectionsScreen(
                                 val isSelected = isExpanded && conv.id == selectedConversationId
                                 Surface(
                                     shape = RoundedCornerShape(14.dp),
-                                    color = if (isSelected) MutedPurple.copy(alpha = 0.14f) else WarmSurface,
-                                    border = BorderStroke(1.dp, if (isSelected) MutedPurple else WarmBorder),
+                                    color = if (isSelected) palette.mutedPurple.copy(alpha = 0.14f) else palette.surface,
+                                    border = BorderStroke(1.dp, if (isSelected) palette.mutedPurple else palette.border),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(14.dp))
@@ -426,33 +424,52 @@ fun ConnectionsScreen(
                                                 .size(40.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                    if (conv.isGroupConversation) MutedPurple.copy(alpha = 0.22f)
-                                                    else WarmElevatedSurface
+                                                    if (conv.isGroupConversation) palette.mutedPurple.copy(alpha = 0.22f)
+                                                    else palette.elevatedSurface
                                                 )
                                         ) {
                                             if (conv.isGroupConversation) {
-                                                Icon(Icons.Rounded.Group, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(20.dp))
+                                                Icon(Icons.Rounded.Group, contentDescription = null, tint = palette.mutedPurple, modifier = Modifier.size(20.dp))
                                             } else {
                                                 Text(
                                                     text = title.take(1).uppercase().ifBlank { "M" },
                                                     style = MaterialTheme.typography.titleSmall,
-                                                    color = WarmIvory
+                                                    color = palette.primaryText
                                                 )
                                             }
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = title,
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = WarmIvory,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (conv.lastMessagePreview.isNotBlank()) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
                                                 Text(
-                                                    text = conv.lastMessagePreview,
+                                                    text = title,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = palette.primaryText,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (conv.encrypted) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Lock,
+                                                        contentDescription = stringResource(R.string.e2ee_badge),
+                                                        tint = palette.success,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            val previewText = when {
+                                                conv.encrypted && conv.lastMessagePreview.isNotBlank() ->
+                                                    stringResource(R.string.e2ee_preview_hidden)
+                                                else -> conv.lastMessagePreview
+                                            }
+                                            if (previewText.isNotBlank()) {
+                                                Text(
+                                                    text = previewText,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = WarmSecondaryText,
+                                                    color = palette.secondaryText,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -462,7 +479,7 @@ fun ConnectionsScreen(
                                             Text(
                                                 text = formatRelativeMomentTime(conv.updatedAt?.toDate()?.time ?: 0L, isArabic),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = NeutralAccent
+                                                color = palette.neutralAccent
                                             )
                                             if (conv.unreadCount > 0) {
                                                 Box(
@@ -470,12 +487,12 @@ fun ConnectionsScreen(
                                                     modifier = Modifier
                                                         .size(20.dp)
                                                         .clip(CircleShape)
-                                                        .background(MutedPurple)
+                                                        .background(palette.mutedPurple)
                                                 ) {
                                                     Text(
                                                         text = conv.unreadCount.coerceAtMost(99).toString(),
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = WarmBlack
+                                                        color = palette.onPrimaryButton
                                                     )
                                                 }
                                             }
@@ -491,14 +508,13 @@ fun ConnectionsScreen(
     }
 
     if (isExpanded && selectedTab == 2) {
-        // Tablet List-Detail split pane for Messages
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(WarmBlack)
+                .background(palette.background)
         ) {
             listContent(Modifier.weight(0.42f).fillMaxHeight())
-            VerticalDivider(color = WarmBorder)
+            VerticalDivider(color = palette.border)
             Box(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
                 val activeConv = conversations.firstOrNull { it.id == selectedConversationId }
                 if (activeConv == null) {
@@ -517,9 +533,12 @@ fun ConnectionsScreen(
                         embedded = true,
                         onBack = { onSelectConversationForSplit(null) },
                         onSendMessage = { text -> onSendSplitMessage(activeConv, text) },
+                        onRetryMessage = { failed -> onRetrySplitMessage(activeConv, failed) },
                         onShareMoment = { m, note -> onShareMomentInSplit(activeConv, m, note) },
                         onOpenMoment = onOpenMoment,
                         onMarkRead = { msgs -> onMarkSplitRead(activeConv.id, msgs) },
+                        onLoadPeerVerification = onLoadPeerVerification,
+                        onMarkPeerVerified = onMarkPeerVerified,
                         onReportUser = onReportUser,
                         onBlockUser = onBlockUser
                     )
@@ -531,7 +550,7 @@ fun ConnectionsScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .background(WarmBlack)
+                .background(palette.background)
         ) {
             listContent(
                 Modifier
@@ -547,8 +566,8 @@ fun ConnectionsScreen(
 
         AlertDialog(
             onDismissRequest = { showNewGroupDialog = false },
-            containerColor = WarmSurface,
-            title = { Text(if (isArabic) "محادثة جماعية جديدة" else "New group conversation", color = WarmIvory) },
+            containerColor = palette.surface,
+            title = { Text(if (isArabic) "محادثة جماعية جديدة" else "New group conversation", color = palette.primaryText) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -562,7 +581,7 @@ fun ConnectionsScreen(
                     Text(
                         text = if (isArabic) "اختر المشاركين من روابطك" else "Select members from your connections",
                         style = MaterialTheme.typography.labelMedium,
-                        color = NeutralAccent
+                        color = palette.neutralAccent
                     )
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -589,10 +608,10 @@ fun ConnectionsScreen(
                                             if (otherId !in selectedMembers) selectedMembers.add(otherId)
                                         } else selectedMembers.remove(otherId)
                                     },
-                                    colors = CheckboxDefaults.colors(checkedColor = MutedPurple, checkmarkColor = WarmBlack)
+                                    colors = CheckboxDefaults.colors(checkedColor = palette.mutedPurple, checkmarkColor = palette.onPrimaryButton)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text(otherName, style = MaterialTheme.typography.bodyMedium, color = WarmIvory)
+                                Text(otherName, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
                             }
                         }
                     }
@@ -612,12 +631,12 @@ fun ConnectionsScreen(
                     },
                     modifier = Modifier.testTag("create_group_confirm_btn")
                 ) {
-                    Text(if (isArabic) "إنشاء" else "Create", color = WarmIvory)
+                    Text(if (isArabic) "إنشاء" else "Create", color = palette.primaryText)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNewGroupDialog = false }) {
-                    Text(stringResource(R.string.action_cancel), color = WarmSecondaryText)
+                    Text(stringResource(R.string.action_cancel), color = palette.secondaryText)
                 }
             }
         )

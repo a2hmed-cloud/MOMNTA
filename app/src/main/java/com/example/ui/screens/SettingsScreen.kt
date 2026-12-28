@@ -9,6 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +23,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.SettingsBrightness
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,33 +49,33 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.core.common.AppLanguage
+import com.example.core.common.AppLanguageMode
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.EditorialSecondaryButton
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
+import com.example.core.designsystem.ThemeMode
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     isArabic: Boolean,
     currentLanguage: AppLanguage,
+    languageMode: AppLanguageMode,
+    themeMode: ThemeMode,
     profile: UserProfile?,
     privateInfo: UserPrivateInfo?,
     onBack: () -> Unit,
-    onLanguageChange: (AppLanguage) -> Unit,
+    onLanguageModeChange: (AppLanguageMode) -> Unit,
+    onThemeModeChange: (ThemeMode) -> Unit,
     onSaveProfile: (String, String, String, AppLanguage, List<String>) -> Unit,
     onSavePrivacy: (String, String, Boolean) -> Unit,
     onOpenNotificationPrefs: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
+    val palette = MomentaColors.current
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
     var pseudonym by remember(profile?.pseudonym) { mutableStateOf(profile?.pseudonym.orEmpty()) }
     var bio by remember(profile?.bio) { mutableStateOf(profile?.bio.orEmpty()) }
@@ -85,19 +90,19 @@ fun SettingsScreen(
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NeutralAccent,
-        unfocusedBorderColor = WarmBorder,
-        focusedTextColor = WarmIvory,
-        unfocusedTextColor = WarmIvory,
-        focusedContainerColor = WarmElevatedSurface,
-        unfocusedContainerColor = WarmElevatedSurface
+        focusedBorderColor = palette.neutralAccent,
+        unfocusedBorderColor = palette.border,
+        focusedTextColor = palette.primaryText,
+        unfocusedTextColor = palette.primaryText,
+        focusedContainerColor = palette.elevatedSurface,
+        unfocusedContainerColor = palette.elevatedSurface
     )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
@@ -110,42 +115,98 @@ fun SettingsScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_btn")) {
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = palette.primaryText)
                 }
                 Text(
-                    text = if (isArabic) "الإعدادات والخصوصية" else "Settings & Privacy",
+                    text = stringResource(R.string.settings_title),
                     style = MaterialTheme.typography.headlineSmall,
-                    color = WarmIvory
+                    color = palette.primaryText
                 )
             }
 
+            // Appearance / Theme selector
             Spacer(Modifier.height(16.dp))
             Text(
-                text = if (isArabic) "اللغة والاتجاه" else "Language & Direction",
+                text = stringResource(R.string.settings_appearance),
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppLanguage.entries.forEach { lang ->
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                EditorialChip(
+                    label = stringResource(R.string.theme_system),
+                    selected = themeMode == ThemeMode.SYSTEM,
+                    icon = Icons.Outlined.SettingsBrightness,
+                    accentColor = palette.mutedPurple,
+                    onClick = { onThemeModeChange(ThemeMode.SYSTEM) },
+                    modifier = Modifier.testTag("settings_theme_system")
+                )
+                EditorialChip(
+                    label = stringResource(R.string.theme_light),
+                    selected = themeMode == ThemeMode.LIGHT,
+                    icon = Icons.Outlined.LightMode,
+                    accentColor = palette.mutedPurple,
+                    onClick = { onThemeModeChange(ThemeMode.LIGHT) },
+                    modifier = Modifier.testTag("settings_theme_light")
+                )
+                EditorialChip(
+                    label = stringResource(R.string.theme_dark),
+                    selected = themeMode == ThemeMode.DARK,
+                    icon = Icons.Outlined.DarkMode,
+                    accentColor = palette.mutedPurple,
+                    onClick = { onThemeModeChange(ThemeMode.DARK) },
+                    modifier = Modifier.testTag("settings_theme_dark")
+                )
+            }
+
+            // Language & Direction (4 modes: Automatic, Egyptian Arabic, Standard Arabic, English)
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = palette.border)
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = stringResource(R.string.settings_language),
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.neutralAccent
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(
+                    AppLanguageMode.AUTO to R.string.lang_auto,
+                    AppLanguageMode.AR_EG to R.string.lang_ar_eg,
+                    AppLanguageMode.AR to R.string.lang_ar,
+                    AppLanguageMode.EN to R.string.lang_en
+                ).forEach { (mode, labelRes) ->
                     EditorialChip(
-                        label = lang.nativeLabel,
-                        selected = currentLanguage == lang,
-                        accentColor = MutedPurple,
-                        onClick = { onLanguageChange(lang) },
-                        modifier = Modifier.testTag("settings_lang_${lang.code.lowercase()}")
+                        label = stringResource(labelRes),
+                        selected = languageMode == mode,
+                        accentColor = palette.mutedPurple,
+                        onClick = { onLanguageModeChange(mode) },
+                        modifier = Modifier.testTag("settings_lang_${mode.code.lowercase()}")
                     )
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = stringResource(R.string.lang_auto_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.secondaryText
+            )
 
+            // Hybrid identity
             Spacer(Modifier.height(22.dp))
-            HorizontalDivider(color = WarmBorder)
+            HorizontalDivider(color = palette.border)
             Spacer(Modifier.height(18.dp))
             Text(
                 text = if (isArabic) "الهوية الهجينة" else "Hybrid Identity",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(
@@ -178,48 +239,49 @@ fun SettingsScreen(
                 onClick = { onSaveProfile(displayName, pseudonym, bio, currentLanguage, profile?.interests.orEmpty()) }
             )
 
+            // Privacy & Archive Defaults
             Spacer(Modifier.height(22.dp))
-            HorizontalDivider(color = WarmBorder)
+            HorizontalDivider(color = palette.border)
             Spacer(Modifier.height(18.dp))
             Text(
                 text = if (isArabic) "الخصوصية والموافقة" else "Privacy & Archive Defaults",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(10.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = WarmSurface,
-                border = BorderStroke(1.dp, WarmBorder),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(14.dp)
                 ) {
-                    Text(if (isArabic) "ظهور النشاط" else "Activity visibility", style = MaterialTheme.typography.labelMedium, color = WarmIvory)
+                    Text(if (isArabic) "ظهور النشاط" else "Activity visibility", style = MaterialTheme.typography.labelMedium, color = palette.primaryText)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("PUBLIC", "CONNECTIONS", "PRIVATE").forEach { v ->
                             EditorialChip(
                                 label = v.lowercase().replaceFirstChar { it.uppercase() },
                                 selected = activityVis == v,
-                                accentColor = MutedPurple,
+                                accentColor = palette.mutedPurple,
                                 onClick = { activityVis = v }
                             )
                         }
                     }
-                    Text(if (isArabic) "افتراضي موافقة الأرشفة" else "Default archive consent", style = MaterialTheme.typography.labelMedium, color = WarmIvory)
+                    Text(if (isArabic) "افتراضي موافقة الأرشفة" else "Default archive consent", style = MaterialTheme.typography.labelMedium, color = palette.primaryText)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         EditorialChip(
                             label = if (isArabic) "اسألني دائماً" else "Ask every time",
                             selected = defaultConsent == "ASK_EVERY_TIME",
-                            accentColor = MutedPurple,
+                            accentColor = palette.mutedPurple,
                             onClick = { defaultConsent = "ASK_EVERY_TIME" }
                         )
                         EditorialChip(
                             label = if (isArabic) "رفض افتراضي" else "Auto decline",
                             selected = defaultConsent == "AUTO_DECLINE",
-                            accentColor = MutedPurple,
+                            accentColor = palette.mutedPurple,
                             onClick = { defaultConsent = "AUTO_DECLINE" }
                         )
                     }
@@ -228,7 +290,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(if (isArabic) "الإشعارات" else "Notifications", style = MaterialTheme.typography.bodyMedium, color = WarmIvory)
+                        Text(if (isArabic) "الإشعارات" else "Notifications", style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
                         Switch(
                             checked = notifEnabled,
                             onCheckedChange = { enable ->
@@ -261,7 +323,7 @@ fun SettingsScreen(
                 Text(
                     text = "Private account: ${privateInfo!!.email}",
                     style = MaterialTheme.typography.bodySmall,
-                    color = WarmSecondaryText
+                    color = palette.secondaryText
                 )
             }
 

@@ -271,6 +271,12 @@ data class BlockRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+enum class MessageDeliveryStatus {
+    SENDING,
+    SENT,
+    FAILED
+}
+
 @Keep
 @IgnoreExtraProperties
 data class Conversation(
@@ -282,6 +288,7 @@ data class Conversation(
     val originMomentId: String = "",
     val conversationKind: String = "DIRECT",
     val unreadCount: Long = 0L,
+    val encrypted: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -304,7 +311,17 @@ data class ChatMessage(
     val sharedMomentType: String = "",
     val sharedMomentVisibility: String = "",
     val sharedRipple: Boolean = false,
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val encrypted: Boolean = false,
+    val encryptionProtocol: String = "",
+    val senderDeviceId: String = "",
+    val senderSigningKeyFp: String = "",
+    val cipherEnvelopes: Map<String, String> = emptyMap(),
+    val signature: String = "",
+    val clientMessageId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @get:com.google.firebase.firestore.Exclude val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
+    @get:com.google.firebase.firestore.Exclude val keyChangedWarning: Boolean = false,
+    @get:com.google.firebase.firestore.Exclude val decryptError: Boolean = false
 ) {
     val hasSharedMoment: Boolean get() = sharedMomentId.isNotBlank()
 }

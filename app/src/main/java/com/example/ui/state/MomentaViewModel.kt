@@ -6,16 +6,22 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.common.AppLanguage
+import com.example.core.common.AppLanguageMode
+import com.example.core.designsystem.ThemeMode
 import com.example.core.firebase.isPureCancellation
 import com.example.core.firebase.unwrapFirestoreError
 import com.example.data.repository.MomentaContainer
 import com.example.data.repository.MomentSuggestion
+import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
 import com.example.domain.model.AppNotification
 import com.example.domain.model.BlockRecord
+import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
+import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
+import java.util.UUID
 import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
@@ -58,6 +64,19 @@ class MomentaViewModel(
 
     private val _aiSuggestionState = MutableStateFlow<UiState<MomentSuggestion>?>(null)
     val aiSuggestionState: StateFlow<UiState<MomentSuggestion>?> = _aiSuggestionState.asStateFlow()
+
+    /** Transient local queue of SENDING / FAILED chat messages keyed by conversationId for safe retry. */
+    private val _pendingChatMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
+    val pendingChatMessages: StateFlow<Map<String, List<ChatMessage>>> = _pendingChatMessages.asStateFlow()
+
+    init {
+        // Publish this device's PUBLIC E2EE bundle (never private keys) once signed in.
+        if (currentUserId.isNotBlank()) {
+            viewModelScope.launch {
+                container.socialRepository.publishOwnE2eeDeviceBundle()
+            }
+        }
+    }
 
     val profileState: StateFlow<UiState<UserProfile?>> = container.profileRepository
         .observeProfile(currentUserId)
@@ -201,6 +220,29 @@ class MomentaViewModel(
     fun clearFeedback() { _feedbackMessage.value = null }
     fun clearAiSuggestion() { _aiSuggestionState.value = null }
 
+    fun setLanguageMode(mode: AppLanguageMode) {
+        viewModelScope.launch {
+            container.preferences.setLanguageMode(mode)
+            val resolved = mode.resolve(java.util.Locale.getDefault())
+            val prof = (profileState.value as? UiState.Success)?.data
+            if (prof != null && prof.onboardingComplete) {
+                container.profileRepository.updateProfile(
+                    displayName = prof.displayName,
+                    pseudonym = prof.pseudonym,
+                    bio = prof.bio,
+                    languageCode = resolved.firestoreCode,
+                    interests = prof.interests
+                )
+            }
+        }
+    }
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch {
+            container.preferences.setThemeMode(mode)
+        }
+    }
+
     fun setLanguage(language: AppLanguage) {
         viewModelScope.launch {
             container.preferences.setLanguage(language)
@@ -210,7 +252,7 @@ class MomentaViewModel(
                     displayName = prof.displayName,
                     pseudonym = prof.pseudonym,
                     bio = prof.bio,
-                    languageCode = language.code,
+                    languageCode = language.firestoreCode,
                     interests = prof.interests
                 )
             }
@@ -228,12 +270,11 @@ class MomentaViewModel(
         onDone: () -> Unit
     ) {
         viewModelScope.launch {
-            container.preferences.setLanguage(language)
             val res = container.profileRepository.completeOnboarding(
                 displayName = displayName,
                 pseudonym = pseudonym,
                 bio = bio,
-                languageCode = language.code,
+                languageCode = language.firestoreCode,
                 interests = interests,
                 email = email,
                 realName = realName
@@ -245,9 +286,8 @@ class MomentaViewModel(
 
     fun updateProfile(displayName: String, pseudonym: String, bio: String, language: AppLanguage, interests: List<String>) {
         viewModelScope.launch {
-            container.preferences.setLanguage(language)
-            container.profileRepository.updateProfile(displayName, pseudonym, bio, language.code, interests)
-                .onSuccess { _feedbackMessage.value = if (language == AppLanguage.AR) "تم حفظ الملف" else "Profile updated" }
+            container.profileRepository.updateProfile(displayName, pseudonym, bio, language.firestoreCode, interests)
+                .onSuccess { _feedbackMessage.value = if (language.isArabic) "تم حفظ الملف" else "Profile updated" }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Update failed." }
         }
     }
@@ -445,12 +485,67 @@ class MomentaViewModel(
         }
     }
 
-    fun sendMessage(conversation: Conversation, body: String) {
+    fun sendMessage(conversation: Conversation, body: String, retryClientMessageId: String? = null) {
+        val clean = body.trim()
+        if (clean.isEmpty()) return
         val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        val clientMsgId = retryClientMessageId
+            ?: "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+
+        val pending = ChatMessage(
+            id = clientMsgId,
+            conversationId = conversation.id,
+            senderId = currentUserId,
+            senderName = myName,
+            body = clean,
+            memberUids = conversation.memberUids,
+            readByUids = listOf(currentUserId),
+            encrypted = conversation.encrypted,
+            clientMessageId = clientMsgId,
+            createdAt = com.google.firebase.Timestamp.now(),
+            deliveryStatus = MessageDeliveryStatus.SENDING
+        )
+        upsertPendingMessage(conversation.id, pending)
+
         viewModelScope.launch {
-            container.socialRepository.sendMessage(conversation, myName, body)
-                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Message failed to send." }
+            container.socialRepository.sendMessage(conversation, myName, clean, clientMsgId)
+                .onSuccess {
+                    removePendingMessage(conversation.id, clientMsgId)
+                }
+                .onFailure { err ->
+                    upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED))
+                    _feedbackMessage.value = err.localizedMessage ?: "Message failed to send."
+                }
         }
+    }
+
+    fun retryMessage(conversation: Conversation, failedMessage: ChatMessage) {
+        val cid = failedMessage.clientMessageId.ifBlank { failedMessage.id }
+        sendMessage(conversation, failedMessage.body, retryClientMessageId = cid)
+    }
+
+    private fun upsertPendingMessage(conversationId: String, msg: ChatMessage) {
+        val current = _pendingChatMessages.value.toMutableMap()
+        val list = current[conversationId].orEmpty().filterNot { it.clientMessageId == msg.clientMessageId } + msg
+        current[conversationId] = list
+        _pendingChatMessages.value = current
+    }
+
+    private fun removePendingMessage(conversationId: String, clientMessageId: String) {
+        val current = _pendingChatMessages.value.toMutableMap()
+        val remaining = current[conversationId].orEmpty().filterNot { it.clientMessageId == clientMessageId }
+        if (remaining.isEmpty()) current.remove(conversationId) else current[conversationId] = remaining
+        _pendingChatMessages.value = current
+    }
+
+    fun loadPeerVerification(peerUserId: String, onLoaded: (PeerVerificationInfo?) -> Unit) {
+        viewModelScope.launch {
+            onLoaded(container.socialRepository.getPeerVerificationInfo(peerUserId))
+        }
+    }
+
+    fun markPeerVerified(peerUserId: String, peerDeviceId: String, peerFingerprint: String, verified: Boolean) {
+        container.socialRepository.markPeerVerified(peerUserId, peerDeviceId, peerFingerprint, verified)
     }
 
     fun shareMomentInConversation(conversation: Conversation, moment: Moment, note: String = "") {
@@ -462,9 +557,10 @@ class MomentaViewModel(
         }
     }
 
-    fun markMessagesRead(conversationId: String, messages: List<com.example.domain.model.ChatMessage>) {
+    fun markMessagesRead(conversationId: String, messages: List<ChatMessage>) {
+        val syncedOnly = messages.filter { it.deliveryStatus == MessageDeliveryStatus.SENT && it.id.isNotBlank() }
         viewModelScope.launch {
-            container.socialRepository.markMessagesRead(conversationId, messages)
+            container.socialRepository.markMessagesRead(conversationId, syncedOnly)
         }
     }
 

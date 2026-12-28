@@ -45,14 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialPrimaryButton
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
 import com.example.domain.notifications.InterestSignalRecord
 import com.example.domain.notifications.NotificationCategory
 import com.example.domain.notifications.NotificationFrequency
@@ -69,6 +62,7 @@ fun NotificationPreferencesScreen(
     onBack: () -> Unit,
     onSave: (NotificationPreferences) -> Unit
 ) {
+    val palette = MomentaColors.current
     var prefs by remember(initialPrefs) { mutableStateOf(initialPrefs) }
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -87,7 +81,7 @@ fun NotificationPreferencesScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
@@ -101,20 +95,20 @@ fun NotificationPreferencesScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 IconButton(onClick = onBack, modifier = Modifier.testTag("notif_prefs_back_btn")) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = palette.primaryText)
                 }
                 Text(
                     text = if (isArabic) "تفضيلات الإشعارات الهادئة" else "Notification Preferences",
                     style = MaterialTheme.typography.headlineSmall,
-                    color = WarmIvory
+                    color = palette.primaryText
                 )
             }
 
             Spacer(Modifier.height(10.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = WarmElevatedSurface,
-                border = BorderStroke(1.dp, NeutralAccent.copy(alpha = 0.35f)),
+                color = palette.elevatedSurface,
+                border = BorderStroke(1.dp, palette.neutralAccent.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -122,7 +116,7 @@ fun NotificationPreferencesScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.padding(14.dp)
                 ) {
-                    Icon(Icons.Outlined.SelfImprovement, contentDescription = null, tint = NeutralAccent)
+                    Icon(Icons.Outlined.SelfImprovement, contentDescription = null, tint = palette.neutralAccent)
                     Text(
                         text = if (isArabic) {
                             "تخدم الإشعارات حياتك ولا تنافس انتباهك. نمنع التكرار ونحترم ساعات الهدوء دون إلحاح مصطنع."
@@ -130,23 +124,22 @@ fun NotificationPreferencesScreen(
                             "Notifications serve your life rather than compete for it. We group updates, respect quiet hours, and avoid artificial urgency."
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = WarmSecondaryText
+                        color = palette.secondaryText
                     )
                 }
             }
 
-            // Quiet Hours & Digest Settings
             Spacer(Modifier.height(18.dp))
             Text(
                 text = if (isArabic) "ساعات الهدوء والتجميع" else "Quiet Hours & Delivery",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = WarmSurface,
-                border = BorderStroke(1.dp, WarmBorder),
+                color = palette.surface,
+                border = BorderStroke(1.dp, palette.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -163,14 +156,14 @@ fun NotificationPreferencesScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = MutedPurple)
+                            Icon(Icons.Outlined.Bedtime, contentDescription = null, tint = palette.mutedPurple)
                             Column {
-                                Text(if (isArabic) "تفعيل ساعات الهدوء" else "Quiet hours", style = MaterialTheme.typography.titleSmall, color = WarmIvory)
+                                Text(if (isArabic) "تفعيل ساعات الهدوء" else "Quiet hours", style = MaterialTheme.typography.titleSmall, color = palette.primaryText)
                                 Text(
                                     text = if (isArabic) "من ${formatHour(prefs.quietStartHour)} إلى ${formatHour(prefs.quietEndHour)}"
                                     else "From ${formatHour(prefs.quietStartHour)} to ${formatHour(prefs.quietEndHour)}",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = WarmSecondaryText
+                                    color = palette.secondaryText
                                 )
                             }
                         }
@@ -197,18 +190,18 @@ fun NotificationPreferencesScreen(
                         }
                     }
 
-                    HorizontalDivider(color = WarmBorder)
+                    HorizontalDivider(color = palette.border)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(if (isArabic) "تجميع الإشعارات المتشابهة" else "Group similar activity", style = MaterialTheme.typography.titleSmall, color = WarmIvory)
+                            Text(if (isArabic) "تجميع الإشعارات المتشابهة" else "Group similar activity", style = MaterialTheme.typography.titleSmall, color = palette.primaryText)
                             Text(
                                 text = if (isArabic) "يدمج المساهمات والتجاوبات لنفس اللحظة." else "Bundles repeated activity on the same Moment.",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WarmSecondaryText
+                                color = palette.secondaryText
                             )
                         }
                         Switch(
@@ -231,12 +224,11 @@ fun NotificationPreferencesScreen(
                 }
             }
 
-            // Granular per-category controls
             Spacer(Modifier.height(22.dp))
             Text(
                 text = if (isArabic) "التحكم التفصيلي حسب الفئة" else "Category Controls",
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(8.dp))
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -244,22 +236,22 @@ fun NotificationPreferencesScreen(
                     val catPref = prefs.forCategory(category)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = WarmSurface,
-                        border = BorderStroke(1.dp, WarmBorder),
+                        color = palette.surface,
+                        border = BorderStroke(1.dp, palette.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.padding(14.dp)
                         ) {
-                            Text(category.label(isArabic), style = MaterialTheme.typography.titleMedium, color = WarmIvory)
-                            Text(category.desc(isArabic), style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText)
+                            Text(category.label(isArabic), style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
+                            Text(category.desc(isArabic), style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(if (isArabic) "داخل التطبيق" else "In-app", style = MaterialTheme.typography.labelMedium, color = WarmIvory)
+                                    Text(if (isArabic) "داخل التطبيق" else "In-app", style = MaterialTheme.typography.labelMedium, color = palette.primaryText)
                                     Switch(
                                         checked = catPref.inAppEnabled,
                                         onCheckedChange = {
@@ -268,7 +260,7 @@ fun NotificationPreferencesScreen(
                                     )
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(if (isArabic) "دفع فوري" else "Push", style = MaterialTheme.typography.labelMedium, color = WarmIvory)
+                                    Text(if (isArabic) "دفع فوري" else "Push", style = MaterialTheme.typography.labelMedium, color = palette.primaryText)
                                     Switch(
                                         checked = catPref.pushEnabled,
                                         onCheckedChange = { enabled ->
@@ -283,7 +275,7 @@ fun NotificationPreferencesScreen(
                                     EditorialChip(
                                         label = freq.label(isArabic),
                                         selected = catPref.frequencyEnum == freq,
-                                        accentColor = MutedPurple,
+                                        accentColor = palette.mutedPurple,
                                         onClick = {
                                             prefs = prefs.withCategory(category, catPref.copy(frequency = freq.name))
                                         }
@@ -293,7 +285,7 @@ fun NotificationPreferencesScreen(
                                     EditorialChip(
                                         label = pri.label(isArabic),
                                         selected = catPref.priorityEnum == pri,
-                                        accentColor = NeutralAccent,
+                                        accentColor = palette.neutralAccent,
                                         onClick = {
                                             prefs = prefs.withCategory(category, catPref.copy(priority = pri.name))
                                         }
@@ -305,13 +297,12 @@ fun NotificationPreferencesScreen(
                 }
             }
 
-            // Transparent view of observed behavioral interest signals
             if (interestSignals.isNotEmpty()) {
                 Spacer(Modifier.height(22.dp))
                 Text(
                     text = if (isArabic) "اهتماماتك المرصودة (خاصة بك فقط)" else "Observed Interests (Private to you)",
                     style = MaterialTheme.typography.labelLarge,
-                    color = NeutralAccent
+                    color = palette.neutralAccent
                 )
                 Spacer(Modifier.height(8.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -320,7 +311,7 @@ fun NotificationPreferencesScreen(
                         EditorialChip(
                             label = "${sig.topic} · ${strength.label(isArabic)}",
                             selected = NotificationIntelligenceEngine.isEligibleForInterestNotification(sig.weightedScore, sig.eventCount),
-                            accentColor = MutedPurple
+                            accentColor = palette.mutedPurple
                         )
                     }
                 }

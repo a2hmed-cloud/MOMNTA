@@ -60,6 +60,36 @@
     <string name="archive_pending">Awaiting consent</string>
     <string name="archive_read_only">Read-only archive</string>
 
+    <!-- Theme & Language -->
+    <string name="settings_title">Settings &amp; Privacy</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="theme_system">System Default</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="settings_language">Language &amp; Direction</string>
+    <string name="lang_auto">Automatic</string>
+    <string name="lang_ar_eg">Egyptian Arabic</string>
+    <string name="lang_ar">Standard Arabic</string>
+    <string name="lang_en">English</string>
+    <string name="lang_auto_hint">Uses your device language and region only — never GPS location.</string>
+
+    <!-- Media States -->
+    <string name="media_loading">Loading image…</string>
+    <string name="media_load_error">Could not load this image.</string>
+    <string name="media_retry">Tap to retry</string>
+
+    <!-- Encrypted Chat -->
+    <string name="e2ee_badge">End-to-end encrypted</string>
+    <string name="e2ee_preview_hidden">Encrypted message</string>
+    <string name="e2ee_safety_number_title">Verify safety number</string>
+    <string name="e2ee_safety_number_desc">Compare this code with your contact to confirm messages are private between your devices.</string>
+    <string name="e2ee_key_changed_warning">Security key changed. Verify the safety number before trusting new messages.</string>
+    <string name="e2ee_mark_verified">Mark as verified</string>
+    <string name="e2ee_verified_badge">Verified</string>
+    <string name="e2ee_decrypt_error">Unable to decrypt on this device.</string>
+    <string name="chat_status_sending">Sending…</string>
+    <string name="chat_status_failed">Not sent — tap to retry</string>
+
     <!-- AI Assistance -->
     <string name="ai_assist_label">Quiet Assistant</string>
     <string name="ai_assist_disclaimer">Suggestions only — nothing is published or saved without your confirmation.</string>

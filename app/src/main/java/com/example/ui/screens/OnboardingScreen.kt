@@ -34,17 +34,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.AppLanguage
+import com.example.core.common.AppLanguageMode
 import com.example.core.common.MOMENTA_INTEREST_TOPICS
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.MomentaBrandMark
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmElevatedSurface
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
+import com.example.core.designsystem.MomentaColors
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -52,33 +47,34 @@ fun OnboardingScreen(
     initialDisplayName: String,
     initialEmail: String?,
     currentLanguage: AppLanguage,
-    onLanguageChange: (AppLanguage) -> Unit,
+    languageMode: AppLanguageMode = AppLanguageMode.AUTO,
+    onLanguageModeChange: (AppLanguageMode) -> Unit = {},
     onComplete: (displayName: String, pseudonym: String, bio: String, language: AppLanguage, interests: List<String>) -> Unit
 ) {
+    val palette = MomentaColors.current
     var displayName by remember { mutableStateOf(initialDisplayName.ifBlank { "" }) }
     var pseudonym by remember { mutableStateOf("") }
     var bio by remember { mutableStateOf("") }
-    var selectedLang by remember { mutableStateOf(currentLanguage) }
     val selectedInterests = remember { mutableStateListOf<String>() }
     var saving by remember { mutableStateOf(false) }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedBorderColor = NeutralAccent,
-        unfocusedBorderColor = WarmBorder,
-        focusedTextColor = WarmIvory,
-        unfocusedTextColor = WarmIvory,
-        focusedLabelColor = NeutralAccent,
-        unfocusedLabelColor = WarmSecondaryText,
-        cursorColor = WarmIvory,
-        focusedContainerColor = WarmElevatedSurface,
-        unfocusedContainerColor = WarmElevatedSurface
+        focusedBorderColor = palette.neutralAccent,
+        unfocusedBorderColor = palette.border,
+        focusedTextColor = palette.primaryText,
+        unfocusedTextColor = palette.primaryText,
+        focusedLabelColor = palette.neutralAccent,
+        unfocusedLabelColor = palette.secondaryText,
+        cursorColor = palette.primaryText,
+        focusedContainerColor = palette.elevatedSurface,
+        unfocusedContainerColor = palette.elevatedSurface
     )
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .verticalScroll(rememberScrollState())
             .padding(24.dp)
@@ -92,7 +88,7 @@ fun OnboardingScreen(
                 Text(
                     text = stringResource(R.string.app_name),
                     style = MaterialTheme.typography.titleLarge,
-                    color = WarmIvory
+                    color = palette.primaryText
                 )
             }
 
@@ -100,32 +96,32 @@ fun OnboardingScreen(
             Text(
                 text = stringResource(R.string.onboarding_title),
                 style = MaterialTheme.typography.headlineLarge,
-                color = WarmIvory
+                color = palette.primaryText
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.onboarding_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
-                color = WarmSecondaryText
+                color = palette.secondaryText
             )
 
             Spacer(Modifier.height(24.dp))
             Text(
                 text = stringResource(R.string.onboarding_language),
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                AppLanguage.entries.forEach { lang ->
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AppLanguageMode.entries.forEach { mode ->
                     EditorialChip(
-                        label = lang.nativeLabel,
-                        selected = selectedLang == lang,
-                        accentColor = MutedPurple,
-                        onClick = {
-                            selectedLang = lang
-                            onLanguageChange(lang)
-                        }
+                        label = mode.selectorLabel(currentLanguage),
+                        selected = languageMode == mode,
+                        accentColor = palette.mutedPurple,
+                        onClick = { onLanguageModeChange(mode) }
                     )
                 }
             }
@@ -146,7 +142,7 @@ fun OnboardingScreen(
                 value = pseudonym,
                 onValueChange = { pseudonym = it.take(40) },
                 label = { Text(stringResource(R.string.onboarding_pseudonym)) },
-                prefix = { Text("@", color = WarmSecondaryText) },
+                prefix = { Text("@", color = palette.secondaryText) },
                 singleLine = true,
                 colors = fieldColors,
                 modifier = Modifier
@@ -170,7 +166,7 @@ fun OnboardingScreen(
             Text(
                 text = stringResource(R.string.onboarding_interests),
                 style = MaterialTheme.typography.labelLarge,
-                color = NeutralAccent
+                color = palette.neutralAccent
             )
             Spacer(Modifier.height(10.dp))
             FlowRow(
@@ -182,7 +178,7 @@ fun OnboardingScreen(
                     EditorialChip(
                         label = topic,
                         selected = chosen,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = {
                             if (chosen) selectedInterests.remove(topic)
                             else if (selectedInterests.size < 12) selectedInterests.add(topic)
@@ -196,7 +192,7 @@ fun OnboardingScreen(
                 Text(
                     text = "Private account email: $initialEmail (never shown publicly)",
                     style = MaterialTheme.typography.bodySmall,
-                    color = WarmSecondaryText
+                    color = palette.secondaryText
                 )
             }
 
@@ -212,7 +208,7 @@ fun OnboardingScreen(
                         displayName.trim(),
                         pseudonym.trim(),
                         bio.trim(),
-                        selectedLang,
+                        currentLanguage,
                         selectedInterests.toList()
                     )
                 }

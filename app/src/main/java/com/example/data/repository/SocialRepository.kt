@@ -1,6 +1,11 @@
 package com.example.data.repository
 
 import com.example.core.common.sanitizeFirestoreId
+import com.example.core.crypto.DecryptResult
+import com.example.core.crypto.E2eeDevicePublicBundle
+import com.example.core.crypto.EncryptedChatEnvelope
+import com.example.core.crypto.MomentaE2eeManager
+import com.example.core.crypto.MomentaE2eeProtocol
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.firebase.isPureCancellation
@@ -8,6 +13,7 @@ import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
+import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentVisibility
 import com.google.firebase.Firebase
@@ -15,7 +21,7 @@ import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -24,12 +30,104 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
-class SocialRepository(private val db: FirebaseFirestore) {
+data class PeerVerificationInfo(
+    val peerUserId: String,
+    val peerDeviceId: String,
+    val peerFingerprint: String,
+    val safetyNumber: String,
+    val isVerified: Boolean
+)
+
+class SocialRepository(
+    private val db: FirebaseFirestore,
+    private val e2eeManager: MomentaE2eeManager? = null
+) {
     private val auth = Firebase.auth
+    private val peerBundleCache = ConcurrentHashMap<String, E2eeDevicePublicBundle>()
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
+
+    /**
+     * Publishes ONLY this device's public HPKE & Ed25519 keys to `/users/{uid}/e2eDevices/{deviceId}`.
+     * Private keys remain wrapped inside Android Keystore on-device.
+     */
+    suspend fun publishOwnE2eeDeviceBundle(): Result<E2eeDevicePublicBundle> {
+        val manager = e2eeManager ?: return Result.failure(IllegalStateException("E2EE manager unavailable."))
+        return try {
+            val uid = requireUserId()
+            val bundle = manager.getPublicBundle(uid)
+            val payload = bundle.toPublicFirestoreMap() + ("updatedAt" to FieldValue.serverTimestamp())
+            db.collection("users").document(uid)
+                .collection("e2eDevices").document(bundle.deviceId)
+                .set(payload, SetOptions.merge())
+                .await()
+            peerBundleCache["${uid}_${bundle.deviceId}"] = bundle
+            Result.success(bundle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun fetchDeviceBundlesForUser(userId: String): List<E2eeDevicePublicBundle> {
+        if (userId.isBlank()) return emptyList()
+        return try {
+            val snap = db.collection("users").document(userId)
+                .collection("e2eDevices")
+                .get()
+                .await()
+            val bundles = snap.toObjects(E2eeDevicePublicBundle::class.java)
+                .filter { it.isUsable }
+            bundles.forEach { peerBundleCache["${userId}_${it.deviceId}"] = it }
+            bundles
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private suspend fun getSenderBundle(senderUid: String, senderDeviceId: String): E2eeDevicePublicBundle? {
+        if (senderUid.isBlank() || senderDeviceId.isBlank()) return null
+        val cacheKey = "${senderUid}_${senderDeviceId}"
+        peerBundleCache[cacheKey]?.let { return it }
+        return try {
+            val snap = db.collection("users").document(senderUid)
+                .collection("e2eDevices").document(senderDeviceId)
+                .get()
+                .await()
+            val bundle = snap.toObject(E2eeDevicePublicBundle::class.java)?.takeIf { it.isUsable }
+            if (bundle != null) {
+                peerBundleCache[cacheKey] = bundle
+            }
+            bundle
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    suspend fun getPeerVerificationInfo(peerUserId: String): PeerVerificationInfo? {
+        val manager = e2eeManager ?: return null
+        val myUid = auth.currentUser?.uid ?: return null
+        val myBundle = runCatching { manager.getPublicBundle(myUid) }.getOrNull() ?: return null
+        val peerBundles = fetchDeviceBundlesForUser(peerUserId)
+        val primaryPeer = peerBundles.firstOrNull() ?: return null
+        val safetyNumber = manager.computeSafetyNumber(myBundle.signingFingerprint, primaryPeer.signingFingerprint)
+        return PeerVerificationInfo(
+            peerUserId = peerUserId,
+            peerDeviceId = primaryPeer.deviceId,
+            peerFingerprint = primaryPeer.signingFingerprint,
+            safetyNumber = safetyNumber,
+            isVerified = manager.isPeerVerified(peerUserId)
+        )
+    }
+
+    fun markPeerVerified(peerUserId: String, peerDeviceId: String, peerFingerprint: String, verified: Boolean) {
+        e2eeManager?.markPeerVerified(peerUserId, peerDeviceId, peerFingerprint, verified)
+    }
 
     fun observeConnections(userId: String): Flow<List<ConnectionEdge>> = flow {
         if (userId.isBlank()) {
@@ -112,8 +210,9 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val raw = snap.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+                    raw.map { msg -> decryptMessageIfNeeded(msg, userId) }
                 }
                 .catch { error ->
                     if (error.isPureCancellation()) throw error
@@ -123,6 +222,69 @@ class SocialRepository(private val db: FirebaseFirestore) {
                     throw error
                 }
         )
+    }
+
+    private suspend fun decryptMessageIfNeeded(msg: ChatMessage, currentUserId: String): ChatMessage {
+        if (!msg.encrypted) return msg.copy(deliveryStatus = MessageDeliveryStatus.SENT)
+        val manager = e2eeManager ?: return msg.copy(
+            body = "",
+            decryptError = true,
+            deliveryStatus = MessageDeliveryStatus.SENT
+        )
+
+        var senderBundle = getSenderBundle(msg.senderId, msg.senderDeviceId)
+        val envelope = EncryptedChatEnvelope(
+            cipherEnvelopes = msg.cipherEnvelopes,
+            senderDeviceId = msg.senderDeviceId,
+            senderSigningKeyFp = msg.senderSigningKeyFp,
+            signatureBase64 = msg.signature,
+            protocol = msg.encryptionProtocol.ifBlank { MomentaE2eeProtocol.PROTOCOL_VERSION }
+        )
+
+        var result = manager.decryptEnvelope(
+            currentUserId = currentUserId,
+            envelope = envelope,
+            conversationId = msg.conversationId,
+            messageId = msg.id,
+            senderUid = msg.senderId,
+            senderBundle = senderBundle
+        )
+
+        // If verification failed because cached bundle is stale, refresh once from Firestore
+        if (result is DecryptResult.VerificationFailed && msg.senderId != currentUserId) {
+            peerBundleCache.remove("${msg.senderId}_${msg.senderDeviceId}")
+            senderBundle = getSenderBundle(msg.senderId, msg.senderDeviceId)
+            result = manager.decryptEnvelope(
+                currentUserId = currentUserId,
+                envelope = envelope,
+                conversationId = msg.conversationId,
+                messageId = msg.id,
+                senderUid = msg.senderId,
+                senderBundle = senderBundle
+            )
+        }
+
+        return when (result) {
+            is DecryptResult.Success -> msg.copy(
+                body = result.plaintext,
+                keyChangedWarning = result.keyChangedWarning,
+                decryptError = false,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+            is DecryptResult.KeyChanged -> msg.copy(
+                body = result.plaintext,
+                keyChangedWarning = true,
+                decryptError = false,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+            is DecryptResult.MissingSession,
+            is DecryptResult.VerificationFailed,
+            is DecryptResult.DecryptionFailed -> msg.copy(
+                body = "",
+                decryptError = true,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+        }
     }
 
     suspend fun sendConnectionRequest(
@@ -221,7 +383,6 @@ class SocialRepository(private val db: FirebaseFirestore) {
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            // Remove existing connection if present
             val sorted = listOf(uid, targetId).sorted()
             val edgeId = sanitizeFirestoreId("${sorted[0]}_${sorted[1]}")
             try {
@@ -290,6 +451,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
             val ref = db.collection("conversations").document(convId)
             val snap = try { ref.get().await() } catch (_: Exception) { null }
             if (snap == null || !snap.exists()) {
+                val otherHasBundle = e2eeManager != null && fetchDeviceBundlesForUser(otherUserId).isNotEmpty()
                 val sortedPairs = listOf(uid to myName.take(60), otherUserId to otherUserName.take(60))
                     .sortedBy { it.first }
                 val payload = mutableMapOf<String, Any?>(
@@ -298,6 +460,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
                     "title" to otherUserName.take(100),
                     "lastMessagePreview" to "",
                     "conversationKind" to "DIRECT",
+                    "encrypted" to otherHasBundle,
                     "originMomentId" to originMomentId?.take(128),
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -331,6 +494,8 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 .sortedBy { it.first }
             val memberUids = allPairs.map { it.first }
             val memberNames = allPairs.map { it.second.trim().take(60).ifBlank { "Member" } }
+            val allHaveBundles = e2eeManager != null &&
+                distinctOthers.all { fetchDeviceBundlesForUser(it.first).isNotEmpty() }
 
             val docRef = db.collection("conversations").document()
             val payload = mutableMapOf<String, Any?>(
@@ -339,6 +504,7 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 "title" to cleanTitle,
                 "lastMessagePreview" to "",
                 "conversationKind" to if (memberUids.size > 2) "GROUP" else "DIRECT",
+                "encrypted" to allHaveBundles,
                 "originMomentId" to originMomentId?.take(128),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -353,37 +519,115 @@ class SocialRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Sends a message using an idempotent `clientMessageId` as the Firestore document ID so retries
+     * after offline or transient failures never create duplicate messages.
+     *
+     * When recipients have registered E2EE public device bundles (or when the conversation is
+     * already marked encrypted), the body is encrypted with Google Tink HPKE (RFC 9180) + Ed25519
+     * signature so Firestore and push notifications never receive plaintext.
+     */
     suspend fun sendMessage(
         conversation: Conversation,
         senderName: String,
-        body: String
-    ): Result<Unit> {
+        body: String,
+        clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+    ): Result<String> {
         val path = "conversations/${conversation.id}/messages"
         return try {
             val uid = requireUserId()
             val cleanBody = body.trim().take(2000)
             require(cleanBody.isNotEmpty()) { "Message cannot be empty." }
             val safeSender = senderName.trim().take(60).ifBlank { "Member" }
-            db.collection("conversations").document(conversation.id).collection("messages").document().set(
-                mapOf(
-                    "conversationId" to conversation.id,
-                    "senderId" to uid,
-                    "senderName" to safeSender,
-                    "body" to cleanBody,
-                    "memberUids" to conversation.memberUids,
-                    "readByUids" to listOf(uid),
-                    "messageType" to "TEXT",
-                    "createdAt" to FieldValue.serverTimestamp()
+            val safeMsgId = sanitizeFirestoreId(clientMessageId)
+
+            val recipientUids = conversation.memberUids.filter { it != uid }
+            val manager = e2eeManager
+
+            val recipientBundles = if (manager != null) {
+                val collected = mutableListOf<E2eeDevicePublicBundle>()
+                recipientUids.forEach { memberUid ->
+                    collected.addAll(fetchDeviceBundlesForUser(memberUid))
+                }
+                collected
+            } else {
+                emptyList()
+            }
+
+            val everyPeerHasBundle = manager != null && recipientUids.all { peerId ->
+                recipientBundles.any { it.userId == peerId }
+            }
+
+            if (conversation.encrypted && !everyPeerHasBundle) {
+                return Result.failure(
+                    IllegalStateException("Recipient encryption key unavailable — message not sent to avoid downgrade.")
                 )
-            ).await()
-            db.collection("conversations").document(conversation.id).update(
-                mapOf(
-                    "lastMessagePreview" to cleanBody.take(160),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            }
+
+            val docRef = db.collection("conversations").document(conversation.id)
+                .collection("messages").document(safeMsgId)
+
+            if (everyPeerHasBundle && manager != null) {
+                // Ensure sender's own public bundle is published before peers try to verify signature
+                publishOwnE2eeDeviceBundle()
+                val envelope = manager.encryptForRecipients(
+                    plaintext = cleanBody,
+                    conversationId = conversation.id,
+                    messageId = safeMsgId,
+                    senderUid = uid,
+                    recipientBundles = recipientBundles
                 )
-            ).await()
-            notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100))
-            Result.success(Unit)
+                docRef.set(
+                    mapOf(
+                        "conversationId" to conversation.id,
+                        "senderId" to uid,
+                        "senderName" to safeSender,
+                        "body" to MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER,
+                        "memberUids" to conversation.memberUids,
+                        "readByUids" to listOf(uid),
+                        "messageType" to "TEXT",
+                        "encrypted" to true,
+                        "encryptionProtocol" to envelope.protocol,
+                        "senderDeviceId" to envelope.senderDeviceId,
+                        "senderSigningKeyFp" to envelope.senderSigningKeyFp,
+                        "cipherEnvelopes" to envelope.cipherEnvelopes,
+                        "signature" to envelope.signatureBase64,
+                        "clientMessageId" to safeMsgId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to "Encrypted message",
+                        "encrypted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message")
+            } else {
+                docRef.set(
+                    mapOf(
+                        "conversationId" to conversation.id,
+                        "senderId" to uid,
+                        "senderName" to safeSender,
+                        "body" to cleanBody,
+                        "memberUids" to conversation.memberUids,
+                        "readByUids" to listOf(uid),
+                        "messageType" to "TEXT",
+                        "encrypted" to false,
+                        "clientMessageId" to safeMsgId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to cleanBody.take(160),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100))
+            }
+            Result.success(safeMsgId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -400,8 +644,9 @@ class SocialRepository(private val db: FirebaseFirestore) {
         conversation: Conversation,
         senderName: String,
         moment: Moment,
-        note: String = ""
-    ): Result<Unit> {
+        note: String = "",
+        clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+    ): Result<String> {
         val path = "conversations/${conversation.id}/messages"
         return try {
             val uid = requireUserId()
@@ -409,35 +654,85 @@ class SocialRepository(private val db: FirebaseFirestore) {
                 "Private Moments cannot be shared in chat."
             }
             val safeSender = senderName.trim().take(60).ifBlank { "Member" }
+            val safeMsgId = sanitizeFirestoreId(clientMessageId)
             val preview = note.trim().ifBlank {
                 if (moment.isRemix) "Shared Ripple: ${moment.title}" else "Shared Moment: ${moment.title}"
             }.take(2000)
 
-            db.collection("conversations").document(conversation.id).collection("messages").document().set(
-                mapOf(
-                    "conversationId" to conversation.id,
-                    "senderId" to uid,
-                    "senderName" to safeSender,
-                    "body" to preview,
-                    "memberUids" to conversation.memberUids,
-                    "readByUids" to listOf(uid),
-                    "messageType" to "MOMENT_SHARE",
-                    "sharedMomentId" to moment.id.take(128),
-                    "sharedMomentTitle" to moment.title.take(120),
-                    "sharedMomentType" to moment.type,
-                    "sharedMomentVisibility" to moment.visibility,
-                    "sharedRipple" to moment.isRemix,
-                    "createdAt" to FieldValue.serverTimestamp()
+            val recipientUids = conversation.memberUids.filter { it != uid }
+            val manager = e2eeManager
+            val recipientBundles = if (manager != null) {
+                val collected = mutableListOf<E2eeDevicePublicBundle>()
+                recipientUids.forEach { collected.addAll(fetchDeviceBundlesForUser(it)) }
+                collected
+            } else emptyList()
+            val everyPeerHasBundle = manager != null && recipientUids.all { peerId ->
+                recipientBundles.any { it.userId == peerId }
+            }
+
+            if (conversation.encrypted && !everyPeerHasBundle) {
+                return Result.failure(
+                    IllegalStateException("Recipient encryption key unavailable — message not sent to avoid downgrade.")
                 )
-            ).await()
-            db.collection("conversations").document(conversation.id).update(
-                mapOf(
-                    "lastMessagePreview" to preview.take(160),
-                    "updatedAt" to FieldValue.serverTimestamp()
+            }
+
+            val docRef = db.collection("conversations").document(conversation.id)
+                .collection("messages").document(safeMsgId)
+
+            val baseFields = mutableMapOf<String, Any>(
+                "conversationId" to conversation.id,
+                "senderId" to uid,
+                "senderName" to safeSender,
+                "memberUids" to conversation.memberUids,
+                "readByUids" to listOf(uid),
+                "messageType" to "MOMENT_SHARE",
+                "sharedMomentId" to moment.id.take(128),
+                "sharedMomentTitle" to moment.title.take(120),
+                "sharedMomentType" to moment.type,
+                "sharedMomentVisibility" to moment.visibility,
+                "sharedRipple" to moment.isRemix,
+                "clientMessageId" to safeMsgId,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+            if (everyPeerHasBundle && manager != null) {
+                publishOwnE2eeDeviceBundle()
+                val envelope = manager.encryptForRecipients(
+                    plaintext = preview,
+                    conversationId = conversation.id,
+                    messageId = safeMsgId,
+                    senderUid = uid,
+                    recipientBundles = recipientBundles
                 )
-            ).await()
-            notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment")
-            Result.success(Unit)
+                baseFields["body"] = MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER
+                baseFields["encrypted"] = true
+                baseFields["encryptionProtocol"] = envelope.protocol
+                baseFields["senderDeviceId"] = envelope.senderDeviceId
+                baseFields["senderSigningKeyFp"] = envelope.senderSigningKeyFp
+                baseFields["cipherEnvelopes"] = envelope.cipherEnvelopes
+                baseFields["signature"] = envelope.signatureBase64
+                docRef.set(baseFields).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to "Encrypted message",
+                        "encrypted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message")
+            } else {
+                baseFields["body"] = preview
+                baseFields["encrypted"] = false
+                docRef.set(baseFields).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to preview.take(160),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment")
+            }
+            Result.success(safeMsgId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -60,6 +60,36 @@
     <string name="archive_pending">بانتظار الموافقة</string>
     <string name="archive_read_only">أرشيف للقراءة فقط</string>
 
+    <!-- Theme & Language -->
+    <string name="settings_title">الإعدادات والخصوصية</string>
+    <string name="settings_appearance">المظهر</string>
+    <string name="theme_system">حسب النظام</string>
+    <string name="theme_light">فاتح</string>
+    <string name="theme_dark">داكن</string>
+    <string name="settings_language">اللغة والاتجاه</string>
+    <string name="lang_auto">تلقائي</string>
+    <string name="lang_ar_eg">مصري</string>
+    <string name="lang_ar">العربية الفصحى</string>
+    <string name="lang_en">English</string>
+    <string name="lang_auto_hint">يعتمد على لغة الجهاز والمنطقة فقط — دون استخدام الموقع الجغرافي.</string>
+
+    <!-- Media States -->
+    <string name="media_loading">جارٍ تحميل الصورة…</string>
+    <string name="media_load_error">تعذر تحميل الصورة.</string>
+    <string name="media_retry">اضغط لإعادة المحاولة</string>
+
+    <!-- Encrypted Chat -->
+    <string name="e2ee_badge">مشفّرة من طرف إلى طرف</string>
+    <string name="e2ee_preview_hidden">رسالة مشفّرة</string>
+    <string name="e2ee_safety_number_title">التحقق من رمز الأمان</string>
+    <string name="e2ee_safety_number_desc">قارن هذا الرمز مع الطرف الآخر للتأكد من بقاء الرسائل خاصة بين أجهزتكما.</string>
+    <string name="e2ee_key_changed_warning">تغيّر مفتاح الأمان. يُرجى التحقق من رمز الأمان قبل الوثوق بالرسائل الجديدة.</string>
+    <string name="e2ee_mark_verified">تعيين كمُتحقق منه</string>
+    <string name="e2ee_verified_badge">مُتحقق منه</string>
+    <string name="e2ee_decrypt_error">تعذر فك تشفير هذه الرسالة على هذا الجهاز.</string>
+    <string name="chat_status_sending">جارٍ الإرسال…</string>
+    <string name="chat_status_failed">فشل الإرسال — اضغط للإعادة</string>
+
     <!-- AI Assistance -->
     <string name="ai_assist_label">المساعد الهادئ</string>
     <string name="ai_assist_disclaimer">اقتراحات فقط — لا يُنشر أو يُحفظ أي شيء دون تأكيدك.</string>

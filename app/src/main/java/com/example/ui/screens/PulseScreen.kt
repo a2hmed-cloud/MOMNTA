@@ -44,16 +44,12 @@ import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.EditorialErrorBanner
 import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaBrandMark
+import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
 import com.example.core.designsystem.MomentImageViewerData
 import com.example.core.designsystem.MomentImageViewerDialog
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.NeutralAccent
 import com.example.core.designsystem.TabletMomentCard
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
 import com.example.domain.model.Moment
 import com.example.domain.model.PulseChannel
 import com.example.domain.model.SavedMoment
@@ -75,6 +71,7 @@ fun PulseScreen(
     onCreateMoment: () -> Unit,
     onOpenNotifications: () -> Unit
 ) {
+    val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
     val isTablet = windowClass != MomentaWindowClass.COMPACT
     val savedIds = savedMoments.map { it.momentId }.toSet()
@@ -84,14 +81,13 @@ fun PulseScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .widthIn(max = if (windowClass == MomentaWindowClass.EXPANDED) 1280.dp else if (isTablet) 920.dp else 640.dp)
         ) {
-            // Editorial header
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -106,14 +102,14 @@ fun PulseScreen(
                     MomentaBrandMark(size = 34.dp)
                     Column {
                         Text(
-                            text = if (isArabic) "النبض" else "Pulse",
+                            text = stringResource(R.string.nav_pulse),
                             style = MaterialTheme.typography.headlineMedium,
-                            color = WarmIvory
+                            color = palette.primaryText
                         )
                         Text(
                             text = stringResource(R.string.brand_slogan),
                             style = MaterialTheme.typography.labelSmall,
-                            color = NeutralAccent
+                            color = palette.neutralAccent
                         )
                     }
                 }
@@ -125,7 +121,7 @@ fun PulseScreen(
                         Icon(
                             imageVector = Icons.Outlined.Notifications,
                             contentDescription = if (isArabic) "الإشعارات" else "Notifications",
-                            tint = WarmIvory,
+                            tint = palette.primaryText,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -136,22 +132,26 @@ fun PulseScreen(
                                 .align(Alignment.TopEnd)
                                 .padding(top = 10.dp, end = 10.dp)
                                 .clip(CircleShape)
-                                .background(MutedPurple)
+                                .background(palette.mutedPurple)
                         )
                     }
                 }
             }
 
-            // Three explainable discovery channels
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(PulseChannel.entries) { channel ->
+                    val label = when (channel) {
+                        PulseChannel.FOR_YOU -> stringResource(R.string.pulse_channel_for_you)
+                        PulseChannel.AROUND_INTERESTS -> stringResource(R.string.pulse_channel_interests)
+                        PulseChannel.UNEXPECTED -> stringResource(R.string.pulse_channel_unexpected)
+                    }
                     EditorialChip(
-                        label = channel.label(isArabic),
+                        label = label,
                         selected = selectedChannel == channel,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { onSelectChannel(channel) },
                         modifier = Modifier.testTag("pulse_channel_${channel.name.lowercase()}")
                     )
@@ -165,23 +165,17 @@ fun PulseScreen(
             }
 
             when (pulseState) {
-                is UiState.Loading -> {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        CircularProgressIndicator(color = NeutralAccent, strokeWidth = 2.dp)
-                    }
-                }
+                is UiState.Loading -> Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.fillMaxSize()
+                ) { CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp) }
 
-                is UiState.Error -> {
-                    Box(modifier = Modifier.padding(20.dp)) {
-                        EditorialErrorBanner(
-                            message = pulseState.message,
-                            retryLabel = stringResource(R.string.action_retry),
-                            onRetry = { onSelectChannel(selectedChannel) }
-                        )
-                    }
+                is UiState.Error -> Box(modifier = Modifier.padding(20.dp)) {
+                    EditorialErrorBanner(
+                        message = pulseState.message,
+                        retryLabel = stringResource(R.string.action_retry),
+                        onRetry = { onSelectChannel(selectedChannel) }
+                    )
                 }
 
                 is UiState.Success -> {
@@ -210,7 +204,7 @@ fun PulseScreen(
                                 Text(
                                     text = channelSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = WarmSecondaryText,
+                                    color = palette.secondaryText,
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
@@ -247,7 +241,7 @@ fun PulseScreen(
                                 Text(
                                     text = channelSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = WarmSecondaryText,
+                                    color = palette.secondaryText,
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }

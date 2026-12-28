@@ -23,18 +23,23 @@ This document strictly separates **Implemented**, **Tested**, **Deployed**, **Bl
   - Calm Notification Intelligence (`NotificationIntelligence.kt`, `NotificationPreferencesScreen.kt`, upgraded `NotificationsScreen.kt` & `MomentaMessagingService.kt`)
   - Completed Chat & Sharing (`ConversationScreen.kt`, `ConnectionsScreen.kt` with search, group chat, read receipts, Moment/Ripple sharing, report/block)
   - Dedicated Tablet layouts (`MomentaAdaptive.kt`, `TabletMomentCard`, Pulse/Explore multi-column grids, two-pane Moment Detail, split List-Detail Messages)
-  - Uncropped `ContentScale.Fit` cover/contribution images + full-screen pinch/pan `MomentImageViewerDialog`
+  - Uncropped `ContentScale.Fit` cover/contribution images + full-screen pinch/pan `MomentImageViewerDialog` with loading, error, and tap-to-retry states
+  - Shared segmented `Contributions` / `Ripples` / `History` tabs on both mobile and tablet Moment Detail screens
+  - Crisp, unblurred `AuthWelcomeScreen` architectural hero image (`ContentScale.Crop` + lower-32% bottom fade)
+  - Complete **3-language experience** (`AUTO` device locale without GPS, `ar-EG` Egyptian Arabic, `ar` Standard Arabic, `en` English) via `ProvideMomentaLocale` + DataStore
+  - Complete **Warm Editorial Light Theme** + **Theme Selector** (`SYSTEM` / `LIGHT` / `DARK`) across all screens + reactive edge-to-edge system bars
+  - Genuine **End-to-End Encryption (`TINK_HPKE_V1`)** via Google Tink (`tink-android:1.24.0`, Apache-2.0): HPKE RFC 9180 + Ed25519 + Android Keystore (`AndroidKeysetManager`), TOFU key-change warning banner, 60-digit safety number verification dialog, idempotent `clientMessageId` offline/retry queue, redacted push previews (`docs/E2EE_ARCHITECTURE.md`)
 
 ## Tested (Verified by Executed Commands)
-- JVM Unit Tests (`:app:testDebugUnitTest`): **PASSED** (`PulseRankingEngineTest`, `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`)
+- JVM Unit Tests (`:app:testDebugUnitTest`): **PASSED** (`PulseRankingEngineTest`, `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`, `MomentaE2eeTest` 10/10 invariants, `MomentaLocaleThemeTest`)
 - Cloud Functions helper unit tests (`node --test functions/test/helpers.test.js`): **8/8 passing**
 - Gradle Compilation & Debug APK Build (`compile_applet` and `:app:assembleDebug`): **PASSED**
-- Firestore Security Rules Emulator Suite (`firestore.test.js`): previous 12/12 passed; new upgrade rule assertions added (awaiting `@firebase/rules-unit-testing` in container to re-run)
-- Static security audit greps (`signInAnonymously`, `signInWithEmailAndPassword`, parameterless `FirebaseFirestore.getInstance()`)
+- Firestore Security Rules Emulator Suite (`firestore.test.js`): previous 12/12 passed; new upgrade + E2EE rule assertions added (awaiting `@firebase/rules-unit-testing` in container to re-run)
+- Static security audit greps (`signInAnonymously`, `signInWithEmailAndPassword`, parameterless `FirebaseFirestore.getInstance()`, legacy hardcoded color tokens)
 
 ## Deployed (Live on Cloud Project `gen-lang-client-0450423666`)
 - Firestore database `ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358`
-- Hardened `firestore.rules` (updated with `rootMomentId`, `notificationPrefs`, `interestSignals`, `conversationKind`, `MOMENT_SHARE`, and notification metadata — deployed via `rpc_action` `fax.DeployRules`)
+- Hardened `firestore.rules` (updated with `/users/{uid}/e2eDevices/{deviceId}` public-only bundles, `TINK_HPKE_V1` ciphertext-only message enforcement, anti-downgrade encrypted conversations, `rootMomentId`, `notificationPrefs`, `interestSignals`, `conversationKind`, `MOMENT_SHARE`, and notification metadata — deployed via `rpc_action` `fax.DeployRules`)
 - Google Sign-In Auth provider & App Check config (`app/google-services.json`, `firebase_applet_config.xml`)
 
 ## Blocked (Requires External Configuration / Hardware)

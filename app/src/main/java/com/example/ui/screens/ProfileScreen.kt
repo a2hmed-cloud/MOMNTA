@@ -44,14 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LifecyclePill
-import com.example.core.designsystem.MutedPurple
-import com.example.core.designsystem.MutedPurpleDeep
-import com.example.core.designsystem.NeutralAccent
-import com.example.core.designsystem.WarmBlack
-import com.example.core.designsystem.WarmBorder
-import com.example.core.designsystem.WarmIvory
-import com.example.core.designsystem.WarmSecondaryText
-import com.example.core.designsystem.WarmSurface
+import com.example.core.designsystem.MomentaColors
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentLifecycle
 import com.example.domain.model.SavedMoment
@@ -69,6 +62,7 @@ fun ProfileScreen(
     onOpenMoment: (String) -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    val palette = MomentaColors.current
     var tab by remember { mutableIntStateOf(0) }
     val myMoments = (myMomentsState as? UiState.Success)?.data.orEmpty()
     val archivedMoments = myMoments.filter { it.lifecycleEnum == MomentLifecycle.ARCHIVED }
@@ -77,7 +71,7 @@ fun ProfileScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .fillMaxSize()
-            .background(WarmBlack)
+            .background(palette.background)
     ) {
         LazyColumn(
             contentPadding = PaddingValues(20.dp),
@@ -102,32 +96,32 @@ fun ProfileScreen(
                             modifier = Modifier
                                 .size(62.dp)
                                 .clip(CircleShape)
-                                .background(MutedPurpleDeep.copy(alpha = 0.45f))
-                                .border(1.dp, NeutralAccent.copy(alpha = 0.4f), CircleShape)
+                                .background(palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.45f else 0.16f))
+                                .border(1.dp, palette.neutralAccent.copy(alpha = 0.4f), CircleShape)
                         ) {
                             Text(
                                 text = (profile?.displayName?.take(1) ?: "M").uppercase(),
                                 style = MaterialTheme.typography.headlineMedium,
-                                color = WarmIvory
+                                color = palette.primaryText
                             )
                         }
                         Column {
                             Text(
                                 text = profile?.displayName ?: "Member",
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = WarmIvory
+                                color = palette.primaryText
                             )
                             if (!profile?.pseudonym.isNullOrBlank()) {
                                 Text(
                                     text = "@${profile!!.pseudonym}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MutedPurple
+                                    color = palette.mutedPurple
                                 )
                             }
                             Text(
                                 text = if (isArabic) "هوية هجينة · البريد خاص" else "Hybrid identity · email stays private",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = WarmSecondaryText
+                                color = palette.secondaryText
                             )
                         }
                     }
@@ -135,21 +129,20 @@ fun ProfileScreen(
                         onClick = onOpenSettings,
                         modifier = Modifier.testTag("profile_settings_btn")
                     ) {
-                        Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = WarmIvory)
+                        Icon(Icons.Outlined.Settings, contentDescription = "Settings", tint = palette.primaryText)
                     }
                 }
 
                 if (!profile?.bio.isNullOrBlank()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(profile!!.bio, style = MaterialTheme.typography.bodyMedium, color = WarmIvory)
+                    Text(profile!!.bio, style = MaterialTheme.typography.bodyMedium, color = palette.primaryText)
                 }
 
                 Spacer(Modifier.height(16.dp))
-                // Creative Impact summary (NOT a popularity/follower scoreboard)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = WarmSurface,
-                    border = BorderStroke(1.dp, WarmBorder),
+                    color = palette.surface,
+                    border = BorderStroke(1.dp, palette.border),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -182,19 +175,19 @@ fun ProfileScreen(
                     EditorialChip(
                         label = if (isArabic) "لحظاتي" else "Moments",
                         selected = tab == 0,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { tab = 0 }
                     )
                     EditorialChip(
                         label = if (isArabic) "المحفوظة" else "Saved",
                         selected = tab == 1,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { tab = 1 }
                     )
                     EditorialChip(
                         label = if (isArabic) "الأرشيف" else "Archive",
                         selected = tab == 2,
-                        accentColor = MutedPurple,
+                        accentColor = palette.mutedPurple,
                         onClick = { tab = 2 }
                     )
                 }
@@ -229,15 +222,15 @@ fun ProfileScreen(
                         items(savedMoments, key = { it.momentId }) { s ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = WarmSurface,
-                                border = BorderStroke(1.dp, WarmBorder),
+                                color = palette.surface,
+                                border = BorderStroke(1.dp, palette.border),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onOpenMoment(s.momentId) }
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
-                                    Text(s.title, style = MaterialTheme.typography.titleMedium, color = WarmIvory)
-                                    Text(s.ownerDisplayName, style = MaterialTheme.typography.labelSmall, color = NeutralAccent)
+                                    Text(s.title, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
+                                    Text(s.ownerDisplayName, style = MaterialTheme.typography.labelSmall, color = palette.neutralAccent)
                                 }
                             }
                         }
@@ -265,18 +258,20 @@ fun ProfileScreen(
 
 @Composable
 private fun ImpactMetric(value: String, label: String) {
+    val palette = MomentaColors.current
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(value, style = MaterialTheme.typography.headlineSmall, color = WarmIvory)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = WarmSecondaryText)
+        Text(value, style = MaterialTheme.typography.headlineSmall, color = palette.primaryText)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
     }
 }
 
 @Composable
 private fun CompactMomentRow(moment: Moment, isArabic: Boolean, onClick: () -> Unit) {
+    val palette = MomentaColors.current
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = WarmSurface,
-        border = BorderStroke(1.dp, WarmBorder),
+        color = palette.surface,
+        border = BorderStroke(1.dp, palette.border),
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
@@ -287,11 +282,11 @@ private fun CompactMomentRow(moment: Moment, isArabic: Boolean, onClick: () -> U
             modifier = Modifier.padding(14.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(moment.title, style = MaterialTheme.typography.titleMedium, color = WarmIvory)
+                Text(moment.title, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
                 Text(
                     text = "${moment.momentTypeEnum.label(isArabic)} · ${moment.visibilityEnum.label(isArabic)}",
                     style = MaterialTheme.typography.labelSmall,
-                    color = WarmSecondaryText
+                    color = palette.secondaryText
                 )
             }
             LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)

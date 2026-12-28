@@ -4,16 +4,82 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import java.text.DateFormat
+import java.text.NumberFormat
 import java.util.Date
 import java.util.Locale
 
-enum class AppLanguage(val code: String, val nativeLabel: String, val isRtl: Boolean) {
-    EN("EN", "English", false),
-    AR("AR", "العربية", true);
+/**
+ * Resolved active UI language. Always one of EN, AR (Standard Arabic), or AR_EG (Egyptian Arabic).
+ */
+enum class AppLanguage(
+    val code: String,
+    val firestoreCode: String,
+    val localeTag: String,
+    val nativeLabel: String,
+    val isRtl: Boolean
+) {
+    EN("EN", "EN", "en", "English", false),
+    AR("AR", "AR", "ar", "العربية", true),
+    AR_EG("AR_EG", "AR", "ar-EG", "مصري", true);
+
+    val isArabic: Boolean get() = this == AR || this == AR_EG
+
+    fun toLocale(): Locale = Locale.forLanguageTag(localeTag)
 
     companion object {
         fun fromCode(raw: String?): AppLanguage =
             entries.firstOrNull { it.code.equals(raw, ignoreCase = true) } ?: EN
+
+        /**
+         * Resolves language strictly from the device locale/region (NO GPS/location permissions).
+         * - Egypt region (EG) or Egyptian Arabic tag (ar-EG) -> AR_EG
+         * - Any other Arabic locale (ar, ar-SA, ar-AE, etc.) -> AR
+         * - Everything else -> EN
+         */
+        fun resolveFromSystemLocale(locale: Locale): AppLanguage {
+            val lang = locale.language.orEmpty().lowercase(Locale.ROOT)
+            val country = locale.country.orEmpty().uppercase(Locale.ROOT)
+            return when {
+                lang == "ar" && country == "EG" -> AR_EG
+                lang == "ar" -> AR
+                country == "EG" && lang.isBlank() -> AR_EG
+                else -> EN
+            }
+        }
+    }
+}
+
+/**
+ * User-selectable language preference stored in DataStore.
+ * AUTO follows the device locale without overriding user intent.
+ */
+enum class AppLanguageMode(val code: String, val nativeLabel: String) {
+    AUTO("AUTO", "Auto"),
+    AR_EG("AR_EG", "مصري"),
+    AR("AR", "العربية"),
+    EN("EN", "English");
+
+    fun resolve(systemLocale: Locale): AppLanguage = when (this) {
+        AUTO -> AppLanguage.resolveFromSystemLocale(systemLocale)
+        AR_EG -> AppLanguage.AR_EG
+        AR -> AppLanguage.AR
+        EN -> AppLanguage.EN
+    }
+
+    fun selectorLabel(resolved: AppLanguage): String = when (this) {
+        AUTO -> when (resolved) {
+            AppLanguage.AR_EG -> "تلقائي"
+            AppLanguage.AR -> "تلقائي"
+            AppLanguage.EN -> "Automatic"
+        }
+        AR_EG -> "مصري"
+        AR -> "العربية"
+        EN -> "English"
+    }
+
+    companion object {
+        fun fromCode(raw: String?): AppLanguageMode =
+            entries.firstOrNull { it.code.equals(raw, ignoreCase = true) } ?: AUTO
     }
 }
 
@@ -32,30 +98,54 @@ val MOMENTA_INTEREST_TOPICS = listOf(
     "Urban Life"
 )
 
-fun formatLocalizedDate(millis: Long, isArabic: Boolean): String {
+fun formatLocalizedNumber(value: Long, language: AppLanguage): String =
+    NumberFormat.getIntegerInstance(language.toLocale()).format(value)
+
+fun formatLocalizedDate(millis: Long, isArabic: Boolean, language: AppLanguage? = null): String {
     if (millis <= 0L) return ""
-    val locale = if (isArabic) Locale.forLanguageTag("ar") else Locale.ENGLISH
+    val locale = language?.toLocale() ?: if (isArabic) Locale.forLanguageTag("ar") else Locale.ENGLISH
     return DateFormat.getDateInstance(DateFormat.MEDIUM, locale).format(Date(millis))
 }
 
-fun formatRelativeMomentTime(millis: Long, isArabic: Boolean): String {
-    if (millis <= 0L) return if (isArabic) "الآن" else "Now"
+fun formatRelativeMomentTime(millis: Long, isArabic: Boolean, language: AppLanguage? = null): String {
+    val active = language ?: if (isArabic) AppLanguage.AR else AppLanguage.EN
+    if (millis <= 0L) return when (active) {
+        AppLanguage.AR_EG -> "دلوقتي"
+        AppLanguage.AR -> "الآن"
+        AppLanguage.EN -> "Now"
+    }
     val diffSec = ((System.currentTimeMillis() - millis) / 1000L).coerceAtLeast(0L)
     return when {
-        diffSec < 60 -> if (isArabic) "الآن" else "Just now"
+        diffSec < 60 -> when (active) {
+            AppLanguage.AR_EG -> "دلوقتي"
+            AppLanguage.AR -> "الآن"
+            AppLanguage.EN -> "Just now"
+        }
         diffSec < 3600 -> {
             val m = diffSec / 60
-            if (isArabic) "منذ $m د" else "${m}m ago"
+            when (active) {
+                AppLanguage.AR_EG -> "من $m د"
+                AppLanguage.AR -> "منذ $m د"
+                AppLanguage.EN -> "${m}m ago"
+            }
         }
         diffSec < 86400 -> {
             val h = diffSec / 3600
-            if (isArabic) "منذ $h س" else "${h}h ago"
+            when (active) {
+                AppLanguage.AR_EG -> "من $h س"
+                AppLanguage.AR -> "منذ $h س"
+                AppLanguage.EN -> "${h}h ago"
+            }
         }
         diffSec < 604800 -> {
             val d = diffSec / 86400
-            if (isArabic) "منذ $d ي" else "${d}d ago"
+            when (active) {
+                AppLanguage.AR_EG -> "من $d ي"
+                AppLanguage.AR -> "منذ $d ي"
+                AppLanguage.EN -> "${d}d ago"
+            }
         }
-        else -> formatLocalizedDate(millis, isArabic)
+        else -> formatLocalizedDate(millis, isArabic, active)
     }
 }
 
@@ -117,7 +207,6 @@ fun isLocalPickedImageUri(raw: String?): Boolean =
 /**
  * Copies a Photo Picker URI immediately into the app's private cache directory so temporary
  * `FLAG_GRANT_READ_URI_PERMISSION` grants cannot expire while the user fills out a form.
- * Falls back to `openAssetFileDescriptor` when providers return null from `openInputStream`.
  */
 fun cachePickedImageToLocalFile(context: Context, uri: android.net.Uri): android.net.Uri? {
     val maxBytes = 25L * 1024L * 1024L
