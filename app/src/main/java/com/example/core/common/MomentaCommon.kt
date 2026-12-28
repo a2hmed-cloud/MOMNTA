@@ -229,28 +229,47 @@ fun cachePickedImageToLocalFile(context: Context, uri: android.net.Uri): android
             else -> "jpg"
         }
         val destFile = java.io.File(picksDir, "${java.util.UUID.randomUUID()}.$ext")
-        stream.use { input ->
-            destFile.outputStream().use { output ->
-                val buffer = ByteArray(16 * 1024)
-                var total = 0L
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    total += read
-                    if (total > maxBytes) {
-                        destFile.delete()
+        var copiedOk = false
+        try {
+            stream.use { input ->
+                destFile.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > maxBytes) {
+                            return null
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    if (total <= 0L) {
                         return null
                     }
-                    output.write(buffer, 0, read)
-                }
-                if (total <= 0L) {
-                    destFile.delete()
-                    return null
                 }
             }
+            copiedOk = true
+            android.net.Uri.fromFile(destFile)
+        } finally {
+            if (!copiedOk) destFile.delete()
         }
-        android.net.Uri.fromFile(destFile)
+    } catch (_: OutOfMemoryError) {
+        null
     } catch (_: Exception) {
         null
+    }
+}
+
+/**
+ * Deduplicates items that have duplicate non-blank Firestore IDs while keeping blank-ID items
+ * intact so callers can pair them with index-based fallback LazyColumn keys without crashing.
+ */
+fun <T> List<T>.distinctByNonBlankId(idOf: (T) -> String): List<T> {
+    if (size <= 1) return this
+    val seen = HashSet<String>(size)
+    return filter { item ->
+        val id = idOf(item)
+        id.isBlank() || seen.add(id)
     }
 }

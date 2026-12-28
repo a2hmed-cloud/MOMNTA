@@ -79,7 +79,8 @@ fun CreateMomentScreen(
         visibility: MomentVisibility,
         participation: ParticipationPermission,
         tags: List<String>,
-        coverKey: String
+        coverKey: String,
+        onFinished: () -> Unit
     ) -> Unit
 ) {
     val palette = MomentaColors.current
@@ -94,6 +95,7 @@ fun CreateMomentScreen(
     var participation by remember { mutableStateOf(ParticipationPermission.OPEN) }
     var coverKey by remember { mutableStateOf("studio") }
     var isSubmitting by remember { mutableStateOf(false) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
 
     val pickContext = LocalContext.current
     val pickScope = rememberCoroutineScope()
@@ -353,8 +355,25 @@ fun CreateMomentScreen(
                     selected = isLocalPickedImageUri(coverKey),
                     icon = Icons.Outlined.Image,
                     onClick = {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        pickerError = null
+                        try {
+                            photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        } catch (_: android.content.ActivityNotFoundException) {
+                            pickerError = if (isArabic) "منتقي الصور غير متاح على هذا الجهاز." else "Photo picker is unavailable on this device."
+                        } catch (_: SecurityException) {
+                            pickerError = if (isArabic) "تعذّر الوصول للصور حالياً." else "Unable to access photos right now."
+                        } catch (_: IllegalStateException) {
+                            pickerError = if (isArabic) "حاول اختيار الصورة مرة أخرى." else "Please try selecting the photo again."
+                        }
                     }
+                )
+            }
+            if (!pickerError.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = pickerError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.danger
                 )
             }
             if (coverKey.isNotBlank()) {
@@ -421,10 +440,12 @@ fun CreateMomentScreen(
                 loading = isSubmitting,
                 testTag = "publish_moment_button",
                 onClick = {
+                    if (isSubmitting) return@EditorialPrimaryButton
                     isSubmitting = true
                     val tags = tagsInput.split(",").map { it.trim() }.filter { it.isNotEmpty() }.take(8)
-                    onSubmit(title, description, purpose, selectedType, visibility, participation, tags, coverKey)
-                    isSubmitting = false
+                    onSubmit(title, description, purpose, selectedType, visibility, participation, tags, coverKey) {
+                        isSubmitting = false
+                    }
                 }
             )
             Spacer(Modifier.height(28.dp))

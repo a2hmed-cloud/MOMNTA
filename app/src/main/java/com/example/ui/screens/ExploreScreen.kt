@@ -15,8 +15,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.common.distinctByNonBlankId
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LocalMomentaWindowClass
@@ -166,7 +168,7 @@ fun ExploreScreen(
                                 m.purpose.lowercase().contains(q) ||
                                 m.tags.any { it.lowercase().contains(q) }
                             matchesType && matchesQuery
-                        }
+                        }.distinctByNonBlankId { it.id }
                     }
                     if (filtered.isEmpty()) {
                         EditorialEmptyState(
@@ -187,7 +189,10 @@ fun ExploreScreen(
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                             modifier = Modifier.fillMaxSize().testTag("explore_tablet_grid")
                         ) {
-                            gridItems(filtered, key = { it.id }) { moment ->
+                            gridItemsIndexed(
+                                items = filtered,
+                                key = { idx, m -> m.id.ifBlank { "explore_tmp_$idx" } }
+                            ) { _, moment ->
                                 TabletMomentCard(
                                     moment = moment,
                                     isArabic = isArabic,
@@ -213,7 +218,10 @@ fun ExploreScreen(
                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
-                            items(filtered, key = { it.id }) { moment ->
+                            itemsIndexed(
+                                items = filtered,
+                                key = { idx, m -> m.id.ifBlank { "explore_tmp_$idx" } }
+                            ) { _, moment ->
                                 MomentCard(
                                     moment = moment,
                                     isArabic = isArabic,

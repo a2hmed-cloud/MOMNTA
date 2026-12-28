@@ -173,8 +173,9 @@ fun MomentaAppShell(
     val unreadMessagesTotal = remember(conversations) { conversations.sumOf { it.unreadCount } }
 
     LaunchedEffect(feedback) {
-        if (feedback != null) {
-            snackbarHostState.showSnackbar(feedback!!)
+        val msg = feedback
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
             vm.clearFeedback()
         }
     }
@@ -213,8 +214,9 @@ fun MomentaAppShell(
     var splitConversationId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pendingDeepLinkMomentId) {
-        if (!pendingDeepLinkMomentId.isNullOrBlank()) {
-            navController.navigate(NavRoutes.momentDetail(pendingDeepLinkMomentId))
+        val targetId = pendingDeepLinkMomentId
+        if (!targetId.isNullOrBlank()) {
+            navigateToMomentSafely(navController, targetId)
             onDeepLinkConsumed()
         }
     }
@@ -397,7 +399,7 @@ fun MomentaAppShell(
                                     aiSuggestionState = aiSuggestionState,
                                     onRequestAiSuggestion = { t, d -> vm.requestAiMomentSuggestion(t, d, isArabic) },
                                     onDismissAiSuggestion = vm::clearAiSuggestion,
-                                    onSubmit = { title, desc, purpose, type, vis, part, tags, cover ->
+                                    onSubmit = { title, desc, purpose, type, vis, part, tags, cover, onFinished ->
                                         vm.createMoment(
                                             title = title,
                                             description = desc,
@@ -410,10 +412,9 @@ fun MomentaAppShell(
                                             originMoment = pendingRemixOrigin,
                                             onCreated = { id ->
                                                 pendingRemixOrigin = null
-                                                navController.navigate(NavRoutes.momentDetail(id)) {
-                                                    popUpTo(NavRoutes.PULSE)
-                                                }
-                                            }
+                                                navigateToMomentSafely(navController, id, popUpToPulse = true)
+                                            },
+                                            onFinished = onFinished
                                         )
                                     }
                                 )
@@ -513,8 +514,9 @@ fun MomentaAppShell(
                                 val detailFeedback by detailVm.feedback.collectAsStateWithLifecycle()
 
                                 LaunchedEffect(detailFeedback) {
-                                    if (detailFeedback != null) {
-                                        snackbarHostState.showSnackbar(detailFeedback!!)
+                                    val msg = detailFeedback
+                                    if (msg != null) {
+                                        snackbarHostState.showSnackbar(msg)
                                         detailVm.clearFeedback()
                                     }
                                 }
@@ -543,7 +545,7 @@ fun MomentaAppShell(
                                         navController.navigate(NavRoutes.rippleExplorer(rootId, focusId, mode))
                                     },
                                     onShareToConversation = { conv, m -> vm.shareMomentInConversation(conv, m) },
-                                    onAddContribution = { type, body, link, img, prompt, answer ->
+                                    onAddContribution = { type, body, link, img, prompt, answer, onFinished ->
                                         detailVm.submitContribution(
                                             authorName = loadedProfile?.displayName ?: userDisplayName ?: "Member",
                                             authorPseudonym = loadedProfile?.pseudonym.orEmpty(),
@@ -553,7 +555,8 @@ fun MomentaAppShell(
                                             imageUri = img,
                                             structuredPrompt = prompt,
                                             structuredAnswer = answer,
-                                            onAdded = {}
+                                            onAdded = {},
+                                            onFinished = onFinished
                                         )
                                     },
                                     onEditMoment = detailVm::updateMoment,
@@ -713,5 +716,24 @@ fun MomentaAppShell(
                 }
             }
         }
+    }
+}
+
+private fun navigateToMomentSafely(
+    navController: androidx.navigation.NavController,
+    momentId: String,
+    popUpToPulse: Boolean = false
+) {
+    val cleanId = momentId.trim()
+    if (cleanId.isBlank() || cleanId.contains("/")) return
+    try {
+        navController.navigate(NavRoutes.momentDetail(cleanId)) {
+            if (popUpToPulse) {
+                popUpTo(NavRoutes.PULSE)
+            }
+            launchSingleTop = true
+        }
+    } catch (_: IllegalArgumentException) {
+    } catch (_: IllegalStateException) {
     }
 }

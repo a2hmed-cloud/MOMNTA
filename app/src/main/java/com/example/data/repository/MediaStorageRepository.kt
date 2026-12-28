@@ -130,14 +130,16 @@ class MediaStorageRepository(
 ) {
     private val auth = Firebase.auth
 
-    private val memoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+    private val memoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(computeSafeCacheBytes()) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
     private val fetchLock = Mutex()
 
     companion object {
         private const val TAG = "MomentaMediaStore"
-        private const val MAX_CACHE_BYTES = 24 * 1024 * 1024 // 24 MB decoded bitmap cache
+        private const val MAX_CACHE_BYTES = 12 * 1024 * 1024 // Cap at 12 MB on normal devices
+        private const val MIN_CACHE_BYTES = 4 * 1024 * 1024
+        private const val MAX_SOURCE_BYTES = 25L * 1024L * 1024L // 25 MB safety cap before downsampling
         private const val MAX_RAW_UPLOAD_BYTES = 420 * 1024 // ~560 KB base64 -> safe under 1 MiB doc cap
         private const val PRIMARY_MAX_DIMENSION = 1024
         private const val FALLBACK_MAX_DIMENSION = 720
@@ -151,6 +153,21 @@ class MediaStorageRepository(
             }
         }
         private val QUALITY_STEPS = intArrayOf(80, 70, 60, 50, 42, 35)
+
+        private fun computeSafeCacheBytes(): Int {
+            val maxHeap = Runtime.getRuntime().maxMemory()
+            val fraction = (maxHeap / 16L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            return fraction.coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
+        }
+
+        internal fun calculateInSampleSize(width: Int, height: Int, targetMaxEdge: Int): Int {
+            var inSampleSize = 1
+            val largest = max(width, height)
+            while ((largest / inSampleSize) > targetMaxEdge) {
+                inSampleSize *= 2
+            }
+            return inSampleSize
+        }
     }
 
     sealed interface UploadOutcome {
@@ -248,11 +265,14 @@ class MediaStorageRepository(
             docRef.set(payload).await()
 
             val fsUri = buildFirestoreMediaUri(safeMomentId, mediaId)
-            // Warm in-memory LRU cache immediately so the newly posted image renders instantaneously
-            runCatching {
+            // Warm in-memory LRU cache best-effort so the newly posted image renders immediately
+            try {
                 BitmapFactory.decodeByteArray(compressed.bytes, 0, compressed.bytes.size)?.let { bmp ->
                     memoryCache.put(fsUri, bmp)
                 }
+            } catch (_: OutOfMemoryError) {
+                memoryCache.evictAll()
+            } catch (_: Exception) {
             }
             cleanupPickedCacheFile(localUri)
             onProgress(1f)
@@ -269,6 +289,15 @@ class MediaStorageRepository(
         } catch (e: StorageUploadException) {
             Log.w(TAG, "Media upload failed scope=$scope reason=${e.reason}")
             Result.failure(e)
+        } catch (e: OutOfMemoryError) {
+            memoryCache.evictAll()
+            val wrapped = StorageUploadException(
+                reason = StorageUploadFailureReason.INVALID_IMAGE,
+                userMessage = "Not enough memory to process this photo. Please pick a smaller image.",
+                cause = e
+            )
+            Log.w(TAG, "Media upload OOM scope=$scope")
+            Result.failure(wrapped)
         } catch (e: SecurityException) {
             val wrapped = StorageUploadException(
                 reason = StorageUploadFailureReason.PERMISSION_DENIED,
@@ -327,83 +356,109 @@ class MediaStorageRepository(
                 bitmap
             } catch (e: CancellationException) {
                 throw e
+            } catch (_: OutOfMemoryError) {
+                memoryCache.evictAll()
+                null
             } catch (_: Exception) {
                 null
             }
         }
     }
 
-    private fun readImageBytes(uri: Uri): ByteArray {
-        val maxSourceBytes = 25 * 1024 * 1024 // 25 MB safety cap before downsampling
-        val stream = when {
-            uri.scheme == "file" && !uri.path.isNullOrBlank() -> {
-                val file = java.io.File(uri.path!!)
-                if (!file.exists() || !file.canRead()) {
-                    throw StorageUploadException(
-                        reason = StorageUploadFailureReason.INVALID_IMAGE,
-                        userMessage = "Selected image file is no longer available. Please pick it again."
-                    )
-                }
-                file.inputStream()
+    /**
+     * Resolves a local readable File without buffering the full raw image in heap memory.
+     * Returns (file, isTemporaryCopy).
+     */
+    private fun materializeToLocalFile(uri: Uri): Pair<java.io.File, Boolean> {
+        val rawPath = uri.path
+        if (uri.scheme == "file" && !rawPath.isNullOrBlank()) {
+            val file = java.io.File(rawPath)
+            if (!file.exists() || !file.canRead()) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Selected image file is no longer available. Please pick it again."
+                )
             }
-            else -> {
-                val resolver = context.contentResolver
-                try {
-                    resolver.openInputStream(uri)
-                } catch (e: SecurityException) {
-                    throw StorageUploadException(
-                        reason = StorageUploadFailureReason.PERMISSION_DENIED,
-                        userMessage = "Selected photo permission expired. Please choose it again.",
-                        cause = e
-                    )
-                } ?: try {
-                    resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
-                } catch (e: SecurityException) {
-                    throw StorageUploadException(
-                        reason = StorageUploadFailureReason.PERMISSION_DENIED,
-                        userMessage = "Selected photo permission expired. Please choose it again.",
-                        cause = e
-                    )
-                } catch (_: Exception) {
-                    null
-                }
-            }
-        } ?: throw StorageUploadException(
-            reason = StorageUploadFailureReason.INVALID_IMAGE,
-            userMessage = "Unable to open the selected image. Try choosing a different photo from Gallery."
-        )
-
-        return stream.use { input ->
-            val out = ByteArrayOutputStream()
-            val buffer = ByteArray(16 * 1024)
-            var total = 0
-            while (true) {
-                val read = input.read(buffer)
-                if (read <= 0) break
-                total += read
-                if (total > maxSourceBytes) {
-                    throw StorageUploadException(
-                        reason = StorageUploadFailureReason.INVALID_IMAGE,
-                        userMessage = "Image file is too large (max 25 MB before compression)."
-                    )
-                }
-                out.write(buffer, 0, read)
-            }
-            val bytes = out.toByteArray()
-            if (bytes.isEmpty()) {
+            val length = file.length()
+            if (length <= 0L) {
                 throw StorageUploadException(
                     reason = StorageUploadFailureReason.INVALID_IMAGE,
                     userMessage = "Selected image appears to be empty."
                 )
             }
-            bytes
+            if (length > MAX_SOURCE_BYTES) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Image file is too large (max 25 MB before compression)."
+                )
+            }
+            return file to false
+        }
+
+        val resolver = context.contentResolver
+        val stream = try {
+            resolver.openInputStream(uri)
+        } catch (e: SecurityException) {
+            throw StorageUploadException(
+                reason = StorageUploadFailureReason.PERMISSION_DENIED,
+                userMessage = "Selected photo permission expired. Please choose it again.",
+                cause = e
+            )
+        } ?: try {
+            resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+        } catch (e: SecurityException) {
+            throw StorageUploadException(
+                reason = StorageUploadFailureReason.PERMISSION_DENIED,
+                userMessage = "Selected photo permission expired. Please choose it again.",
+                cause = e
+            )
+        } catch (_: Exception) {
+            null
+        } ?: throw StorageUploadException(
+            reason = StorageUploadFailureReason.INVALID_IMAGE,
+            userMessage = "Unable to open the selected image. Try choosing a different photo from Gallery."
+        )
+
+        val picksDir = java.io.File(context.cacheDir, "momenta_picks").apply { mkdirs() }
+        val tempFile = java.io.File(picksDir, "upload_${UUID.randomUUID()}.tmp")
+        var copiedOk = false
+        try {
+            stream.use { input ->
+                tempFile.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_SOURCE_BYTES) {
+                            throw StorageUploadException(
+                                reason = StorageUploadFailureReason.INVALID_IMAGE,
+                                userMessage = "Image file is too large (max 25 MB before compression)."
+                            )
+                        }
+                        output.write(buffer, 0, read)
+                    }
+                    if (total <= 0L) {
+                        throw StorageUploadException(
+                            reason = StorageUploadFailureReason.INVALID_IMAGE,
+                            userMessage = "Selected image appears to be empty."
+                        )
+                    }
+                }
+            }
+            copiedOk = true
+            return tempFile to true
+        } finally {
+            if (!copiedOk) tempFile.delete()
         }
     }
 
     private fun cleanupPickedCacheFile(uri: Uri) {
         try {
-            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                val file = java.io.File(uri.path!!)
+            val rawPath = uri.path
+            if (uri.scheme == "file" && !rawPath.isNullOrBlank()) {
+                val file = java.io.File(rawPath)
                 val picksDir = java.io.File(context.cacheDir, "momenta_picks").canonicalPath
                 if (file.canonicalPath.startsWith(picksDir)) {
                     file.delete()
@@ -414,88 +469,107 @@ class MediaStorageRepository(
     }
 
     private fun compressImage(uri: Uri): CompressedImage {
-        val rawBytes = readImageBytes(uri)
-
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
-
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Selected file is not a valid image."
-            )
-        }
-
-        // Fall back to BitmapFactory-detected MIME (essential for file:// URIs & some Gallery providers)
-        val detectedMime = (
-            try { context.contentResolver.getType(uri)?.lowercase() } catch (_: Exception) { null }
-                ?: bounds.outMimeType?.lowercase()
-        )
-        if (detectedMime != null && detectedMime !in ALLOWED_SOURCE_MIMES) {
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Unsupported image format ($detectedMime). Use JPG, PNG, or WebP."
-            )
-        }
-
-        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, PRIMARY_MAX_DIMENSION)
-        val decodeOpts = BitmapFactory.Options().apply {
-            inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.ARGB_8888
-        }
-        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
-            ?: throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Unable to decode the selected image."
-            )
-
-        val rotationDegrees = readExifRotation(rawBytes)
-        val oriented = rotateIfNeeded(decoded, rotationDegrees)
-
+        val (sourceFile, isTempCopy) = materializeToLocalFile(uri)
         try {
-            val attempts = listOf(PRIMARY_MAX_DIMENSION, FALLBACK_MAX_DIMENSION)
-            for (maxEdge in attempts) {
-                val scaled = scaleToMaxEdge(oriented, maxEdge)
-                try {
-                    for (quality in QUALITY_STEPS) {
-                        val out = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
-                        val bytes = out.toByteArray()
-                        if (bytes.size in 1..MAX_RAW_UPLOAD_BYTES) {
-                            return CompressedImage(
-                                bytes = bytes,
-                                width = scaled.width,
-                                height = scaled.height,
-                                contentType = "image/jpeg"
-                            )
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(sourceFile.absolutePath, bounds)
+
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Selected file is not a valid image."
+                )
+            }
+
+            // Fall back to BitmapFactory-detected MIME (essential for file:// URIs & some Gallery providers)
+            val detectedMime = (
+                try { context.contentResolver.getType(uri)?.lowercase() } catch (_: Exception) { null }
+                    ?: bounds.outMimeType?.lowercase()
+                )
+            if (detectedMime != null && detectedMime !in ALLOWED_SOURCE_MIMES) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Unsupported image format ($detectedMime). Use JPG, PNG, or WebP."
+                )
+            }
+
+            val baseSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, PRIMARY_MAX_DIMENSION)
+            val decoded = decodeDownsampledWithFallback(sourceFile.absolutePath, baseSampleSize)
+                ?: throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Unable to decode the selected image."
+                )
+
+            val rotationDegrees = readExifRotation(sourceFile.absolutePath)
+            val oriented = rotateIfNeeded(decoded, rotationDegrees)
+
+            try {
+                val attempts = listOf(PRIMARY_MAX_DIMENSION, FALLBACK_MAX_DIMENSION)
+                for (maxEdge in attempts) {
+                    val scaled = scaleToMaxEdge(oriented, maxEdge)
+                    try {
+                        for (quality in QUALITY_STEPS) {
+                            val out = ByteArrayOutputStream()
+                            val compressedOk = scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                            if (!compressedOk) continue
+                            val bytes = out.toByteArray()
+                            if (bytes.size in 1..MAX_RAW_UPLOAD_BYTES) {
+                                return CompressedImage(
+                                    bytes = bytes,
+                                    width = scaled.width,
+                                    height = scaled.height,
+                                    contentType = "image/jpeg"
+                                )
+                            }
+                        }
+                    } finally {
+                        if (scaled !== oriented && !scaled.isRecycled) {
+                            scaled.recycle()
                         }
                     }
-                } finally {
-                    if (scaled !== oriented && !scaled.isRecycled) {
-                        scaled.recycle()
-                    }
                 }
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Image could not be compressed small enough for free Firestore storage. Try another photo."
+                )
+            } finally {
+                if (!oriented.isRecycled) oriented.recycle()
+                if (decoded !== oriented && !decoded.isRecycled) decoded.recycle()
             }
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Image could not be compressed small enough for free Firestore storage. Try another photo."
-            )
         } finally {
-            if (!oriented.isRecycled) oriented.recycle()
-            if (decoded !== oriented && !decoded.isRecycled) decoded.recycle()
+            if (isTempCopy) sourceFile.delete()
         }
     }
 
-    private fun readExifRotation(rawBytes: ByteArray): Float {
-        return try {
-            java.io.ByteArrayInputStream(rawBytes).use { stream ->
-                val exif = ExifInterface(stream)
-                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-                    else -> 0f
+    private fun decodeDownsampledWithFallback(path: String, initialSampleSize: Int): Bitmap? {
+        val configs = listOf(
+            initialSampleSize to Bitmap.Config.RGB_565,
+            (initialSampleSize * 2) to Bitmap.Config.RGB_565,
+            (initialSampleSize * 4) to Bitmap.Config.RGB_565
+        )
+        for ((sample, config) in configs) {
+            try {
+                val opts = BitmapFactory.Options().apply {
+                    inSampleSize = sample.coerceAtLeast(1)
+                    inPreferredConfig = config
                 }
+                val bmp = BitmapFactory.decodeFile(path, opts)
+                if (bmp != null) return bmp
+            } catch (_: OutOfMemoryError) {
+                memoryCache.evictAll()
+            }
+        }
+        return null
+    }
+
+    private fun readExifRotation(filePath: String): Float {
+        return try {
+            val exif = ExifInterface(filePath)
+            when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
             }
         } catch (_: Exception) {
             0f
@@ -504,8 +578,13 @@ class MediaStorageRepository(
 
     private fun rotateIfNeeded(bitmap: Bitmap, degrees: Float): Bitmap {
         if (degrees == 0f) return bitmap
-        val matrix = Matrix().apply { postRotate(degrees) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        return try {
+            val matrix = Matrix().apply { postRotate(degrees) }
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        } catch (_: OutOfMemoryError) {
+            memoryCache.evictAll()
+            bitmap
+        }
     }
 
     private fun scaleToMaxEdge(bitmap: Bitmap, maxEdge: Int): Bitmap {
@@ -514,15 +593,11 @@ class MediaStorageRepository(
         val ratio = maxEdge.toFloat() / largest.toFloat()
         val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
         val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
-    }
-
-    private fun calculateInSampleSize(width: Int, height: Int, targetMaxEdge: Int): Int {
-        var inSampleSize = 1
-        val largest = max(width, height)
-        while ((largest / inSampleSize) > targetMaxEdge * 2) {
-            inSampleSize *= 2
+        return try {
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        } catch (_: OutOfMemoryError) {
+            memoryCache.evictAll()
+            bitmap
         }
-        return inSampleSize
     }
 }

@@ -16,8 +16,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
@@ -39,6 +40,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.common.distinctByNonBlankId
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.EditorialErrorBanner
@@ -208,7 +210,11 @@ fun PulseScreen(
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
-                            gridItems(pulseState.data, key = { it.moment.id }) { ranked ->
+                            val safeRanked = pulseState.data.distinctByNonBlankId { it.moment.id }
+                            gridItemsIndexed(
+                                items = safeRanked,
+                                key = { idx, item -> item.moment.id.ifBlank { "pulse_tmp_$idx" } }
+                            ) { _, ranked ->
                                 val m = ranked.moment
                                 TabletMomentCard(
                                     moment = m,
@@ -245,7 +251,11 @@ fun PulseScreen(
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
-                            items(pulseState.data, key = { it.moment.id }) { ranked ->
+                            val safeRanked = pulseState.data.distinctByNonBlankId { it.moment.id }
+                            itemsIndexed(
+                                items = safeRanked,
+                                key = { idx, item -> item.moment.id.ifBlank { "pulse_tmp_$idx" } }
+                            ) { _, ranked ->
                                 val m = ranked.moment
                                 MomentCard(
                                     moment = m,

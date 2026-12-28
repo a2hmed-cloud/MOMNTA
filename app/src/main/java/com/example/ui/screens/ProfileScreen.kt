@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.core.common.distinctByNonBlankId
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.LifecyclePill
@@ -64,7 +65,8 @@ fun ProfileScreen(
 ) {
     val palette = MomentaColors.current
     var tab by remember { mutableIntStateOf(0) }
-    val myMoments = (myMomentsState as? UiState.Success)?.data.orEmpty()
+    val myMoments = ((myMomentsState as? UiState.Success)?.data.orEmpty()).distinctByNonBlankId { it.id }
+    val safeSavedMoments = savedMoments.distinctByNonBlankId { it.momentId }
     val archivedMoments = myMoments.filter { it.lifecycleEnum == MomentLifecycle.ARCHIVED }
 
     Column(
@@ -204,13 +206,16 @@ fun ProfileScreen(
                             )
                         }
                     } else {
-                        items(myMoments, key = { it.id }) { m ->
+                        itemsIndexed(
+                            items = myMoments,
+                            key = { idx, m -> m.id.ifBlank { "my_tmp_$idx" } }
+                        ) { _, m ->
                             CompactMomentRow(m, isArabic) { onOpenMoment(m.id) }
                         }
                     }
                 }
                 1 -> {
-                    if (savedMoments.isEmpty()) {
+                    if (safeSavedMoments.isEmpty()) {
                         item {
                             EditorialEmptyState(
                                 icon = Icons.Outlined.BookmarkBorder,
@@ -219,7 +224,10 @@ fun ProfileScreen(
                             )
                         }
                     } else {
-                        items(savedMoments, key = { it.momentId }) { s ->
+                        itemsIndexed(
+                            items = safeSavedMoments,
+                            key = { idx, s -> s.momentId.ifBlank { "saved_tmp_$idx" } }
+                        ) { _, s ->
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = palette.surface,
@@ -246,7 +254,10 @@ fun ProfileScreen(
                             )
                         }
                     } else {
-                        items(archivedMoments, key = { it.id }) { m ->
+                        itemsIndexed(
+                            items = archivedMoments,
+                            key = { idx, m -> m.id.ifBlank { "arch_tmp_$idx" } }
+                        ) { _, m ->
                             CompactMomentRow(m, isArabic) { onOpenMoment(m.id) }
                         }
                     }

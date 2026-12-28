@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.cachePickedImageToLocalFile
+import com.example.core.common.distinctByNonBlankId
+import com.example.core.common.findBaseActivityContext
 import com.example.core.common.formatRelativeMomentTime
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialCoverImage
@@ -117,7 +119,7 @@ fun MomentDetailScreen(
     onOpenOrigin: (String) -> Unit,
     onOpenRippleExplorer: (rootId: String, focusId: String, mode: RippleViewMode) -> Unit = { _, _, _ -> },
     onShareToConversation: (Conversation, Moment) -> Unit = { _, _ -> },
-    onAddContribution: (ContributionContentType, String, String, String, String, String) -> Unit,
+    onAddContribution: (ContributionContentType, String, String, String, String, String, (Boolean) -> Unit) -> Unit,
     onEditMoment: (String, String, String, MomentVisibility, ParticipationPermission, List<String>) -> Unit = { _, _, _, _, _, _ -> },
     onEditContribution: (Contribution, String, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteContribution: (Contribution) -> Unit = {},
@@ -199,7 +201,10 @@ fun MomentDetailScreen(
                                     "${moment.title}\n${moment.purpose.ifBlank { moment.description.take(120) }}\n$smartUrl"
                                 )
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Share Moment"))
+                            launchSafeIntent(
+                                context = context.findBaseActivityContext(),
+                                intent = Intent.createChooser(shareIntent, "Share Moment")
+                            )
                         }) {
                             Icon(Icons.Outlined.Share, contentDescription = "Share link", tint = palette.secondaryText)
                         }
@@ -239,9 +244,13 @@ fun MomentDetailScreen(
                             )
                         val myContributions = contributions.filter { it.authorId == currentUserId }
                         val myPendingConsent = myContributions.isNotEmpty() && myContributions.any { it.consentEnum == ArchiveConsentState.PENDING }
-                        val visibleContributions = if (isArchived) {
-                            contributions.filter { it.consentEnum == ArchiveConsentState.APPROVED }
-                        } else contributions
+                        val visibleContributions = remember(contributions, isArchived) {
+                            val filtered = if (isArchived) {
+                                contributions.filter { it.consentEnum == ArchiveConsentState.APPROVED }
+                            } else contributions
+                            filtered.distinctByNonBlankId { it.id }
+                        }
+                        val safeEvents = remember(events) { events.distinctByNonBlankId { it.id } }
                         val rootId = moment.effectiveRootMomentId.ifBlank { moment.id }
 
                         val headerAndMetaBlock: @Composable () -> Unit = {
@@ -524,9 +533,13 @@ fun MomentDetailScreen(
                                         item {
                                             ContributionComposer(
                                                 isArabic = isArabic,
-                                                onSubmit = { type, body, link, img, prompt, answer ->
-                                                    onAddContribution(type, body, link, img, prompt, answer)
-                                                    showComposer = false
+                                                onSubmit = { type, body, link, img, prompt, answer, onFinished ->
+                                                    onAddContribution(type, body, link, img, prompt, answer) { ok ->
+                                                        onFinished(ok)
+                                                        if (ok) {
+                                                            showComposer = false
+                                                        }
+                                                    }
                                                 }
                                             )
                                         }
@@ -554,7 +567,10 @@ fun MomentDetailScreen(
                                             )
                                         }
                                     } else {
-                                        items(visibleContributions, key = { it.id }) { contrib ->
+                                        itemsIndexed(
+                                            items = visibleContributions,
+                                            key = { idx, c -> c.id.ifBlank { "contrib_tmp_$idx" } }
+                                        ) { _, contrib ->
                                             val canModify = contrib.authorId == currentUserId && !isArchived && !isClosing
                                             ContributionCard(
                                                 contrib = contrib,
@@ -586,7 +602,7 @@ fun MomentDetailScreen(
                                     }
                                 }
                                 2 -> {
-                                    if (events.isEmpty()) {
+                                    if (safeEvents.isEmpty()) {
                                         item {
                                             Text(
                                                 text = if (isArabic) "لا يوجد سجل بعد." else "No history events yet.",
@@ -595,7 +611,10 @@ fun MomentDetailScreen(
                                             )
                                         }
                                     } else {
-                                        items(events, key = { it.id }) { ev ->
+                                        itemsIndexed(
+                                            items = safeEvents,
+                                            key = { idx, ev -> ev.id.ifBlank { "event_tmp_$idx" } }
+                                        ) { _, ev ->
                                             Row(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                                 modifier = Modifier.fillMaxWidth()
@@ -640,7 +659,7 @@ fun MomentDetailScreen(
                                     LazyColumn(
                                         contentPadding = PaddingValues(20.dp),
                                         verticalArrangement = Arrangement.spacedBy(14.dp),
-                                        modifier = Modifier.fillMaxSize(),
+                                        modifier = Modifier.fillMaxSize().testTag("moment_detail_content_list"),
                                         content = tabListItems
                                     )
                                 }
@@ -649,7 +668,7 @@ fun MomentDetailScreen(
                             LazyColumn(
                                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 36.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().testTag("moment_detail_list")
                             ) {
                                 item { headerAndMetaBlock() }
                                 if (isClosing || isArchived || (isOwner && contributions.isNotEmpty())) {
@@ -687,7 +706,10 @@ fun MomentDetailScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.height(240.dp)
                 ) {
-                    items(conversations, key = { it.id }) { conv ->
+                    itemsIndexed(
+                        items = conversations.distinctByNonBlankId { it.id },
+                        key = { idx, conv -> conv.id.ifBlank { "conv_tmp_$idx" } }
+                    ) { _, conv ->
                         val title = SocialRepository.resolveConversationTitle(conv, currentUserId)
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -769,7 +791,7 @@ fun MomentDetailScreen(
 @Composable
 private fun ContributionComposer(
     isArabic: Boolean,
-    onSubmit: (ContributionContentType, String, String, String, String, String) -> Unit
+    onSubmit: (ContributionContentType, String, String, String, String, String, (Boolean) -> Unit) -> Unit
 ) {
     val palette = MomentaColors.current
     var contentType by remember { mutableStateOf(ContributionContentType.TEXT) }
@@ -778,6 +800,8 @@ private fun ContributionComposer(
     var imageUri by remember { mutableStateOf("") }
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
+    var isSubmitting by remember { mutableStateOf(false) }
+    var pickerError by remember { mutableStateOf<String?>(null) }
 
     val composerContext = LocalContext.current
     val composerScope = rememberCoroutineScope()
@@ -825,13 +849,29 @@ private fun ContributionComposer(
                         selected = contentType == t,
                         accentColor = palette.neutralAccent,
                         onClick = {
+                            pickerError = null
                             if (t == ContributionContentType.IMAGE) {
-                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                try {
+                                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                } catch (_: android.content.ActivityNotFoundException) {
+                                    pickerError = if (isArabic) "منتقي الصور غير متاح على هذا الجهاز." else "Photo picker is unavailable on this device."
+                                } catch (_: SecurityException) {
+                                    pickerError = if (isArabic) "تعذّر الوصول للصور حالياً." else "Unable to access photos right now."
+                                } catch (_: IllegalStateException) {
+                                    pickerError = if (isArabic) "حاول اختيار الصورة مرة أخرى." else "Please try selecting the photo again."
+                                }
                             }
                             contentType = t
                         }
                     )
                 }
+            }
+            if (!pickerError.isNullOrBlank()) {
+                Text(
+                    text = pickerError.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.danger
+                )
             }
             if (contentType == ContributionContentType.STRUCTURED_ANSWER) {
                 OutlinedTextField(
@@ -883,8 +923,22 @@ private fun ContributionComposer(
             EditorialPrimaryButton(
                 text = if (isArabic) "إضافة المساهمة" else "Add Contribution",
                 enabled = body.trim().isNotEmpty() || answer.trim().isNotEmpty() || imageUri.isNotBlank(),
+                loading = isSubmitting,
                 testTag = "submit_contribution_btn",
-                onClick = { onSubmit(contentType, body, linkUrl, imageUri, prompt, answer) }
+                onClick = {
+                    if (isSubmitting) return@EditorialPrimaryButton
+                    isSubmitting = true
+                    onSubmit(contentType, body, linkUrl, imageUri, prompt, answer) { ok ->
+                        isSubmitting = false
+                        if (ok) {
+                            body = ""
+                            linkUrl = ""
+                            imageUri = ""
+                            prompt = ""
+                            answer = ""
+                        }
+                    }
+                }
             )
         }
     }

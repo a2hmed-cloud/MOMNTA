@@ -165,45 +165,67 @@ class MomentDetailViewModel(
         imageUri: String,
         structuredPrompt: String,
         structuredAnswer: String,
-        onAdded: () -> Unit
+        onAdded: () -> Unit,
+        onFinished: (Boolean) -> Unit = {}
     ) {
-        val moment = (momentState.value as? UiState.Success)?.data ?: return
+        val moment = (momentState.value as? UiState.Success)?.data
+        if (moment == null || moment.id.isBlank()) {
+            _feedback.value = "Moment is not ready yet. Please try again."
+            onFinished(false)
+            return
+        }
         viewModelScope.launch {
-            val resolvedImageUri = if (com.example.core.common.isLocalPickedImageUri(imageUri)) {
-                _uploadProgress.value = 0f
-                val upload = container.mediaStorageRepository.uploadContributionImage(
-                    momentId = moment.id,
-                    localUri = Uri.parse(imageUri),
-                    onProgress = { _uploadProgress.value = it }
-                )
-                _uploadProgress.value = null
-                val uploaded = upload.getOrElse { err ->
-                    _feedback.value = err.localizedMessage
-                        ?: "Image upload unavailable. Enable Firebase Storage to attach images."
-                    return@launch
+            var succeeded = false
+            try {
+                val resolvedImageUri = if (com.example.core.common.isLocalPickedImageUri(imageUri)) {
+                    val parsedUri = runCatching { Uri.parse(imageUri) }.getOrNull()
+                    if (parsedUri == null) {
+                        _feedback.value = "Selected image could not be read. Please choose another photo."
+                        return@launch
+                    }
+                    _uploadProgress.value = 0f
+                    val upload = container.mediaStorageRepository.uploadContributionImage(
+                        momentId = moment.id,
+                        localUri = parsedUri,
+                        onProgress = { _uploadProgress.value = it }
+                    )
+                    _uploadProgress.value = null
+                    val uploaded = upload.getOrElse { err ->
+                        _feedback.value = err.localizedMessage
+                            ?: "Image upload unavailable. Try choosing a smaller photo."
+                        return@launch
+                    }
+                    uploaded.downloadUrl
+                } else {
+                    imageUri
                 }
-                uploaded.downloadUrl
-            } else {
-                imageUri
-            }
 
-            container.momentRepository.addContribution(
-                moment = moment,
-                authorName = authorName,
-                authorPseudonym = authorPseudonym,
-                contentType = contentType,
-                body = body,
-                linkUrl = linkUrl,
-                imageUri = resolvedImageUri,
-                structuredPrompt = structuredPrompt,
-                structuredAnswer = structuredAnswer
-            ).onSuccess {
-                val topic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
-                container.profileRepository.recordInterestSignal(topic, InterestSignalType.CONTRIBUTE)
-                _feedback.value = "Contribution added"
-                onAdded()
-            }.onFailure {
-                _feedback.value = it.localizedMessage ?: "Permission denied or unable to contribute."
+                container.momentRepository.addContribution(
+                    moment = moment,
+                    authorName = authorName,
+                    authorPseudonym = authorPseudonym,
+                    contentType = contentType,
+                    body = body,
+                    linkUrl = linkUrl,
+                    imageUri = resolvedImageUri,
+                    structuredPrompt = structuredPrompt,
+                    structuredAnswer = structuredAnswer
+                ).onSuccess {
+                    succeeded = true
+                    val topic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
+                    container.profileRepository.recordInterestSignal(topic, InterestSignalType.CONTRIBUTE)
+                    _feedback.value = "Contribution added"
+                    onAdded()
+                }.onFailure {
+                    _feedback.value = it.localizedMessage ?: "Permission denied or unable to contribute."
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _feedback.value = e.localizedMessage ?: "Could not add contribution."
+            } finally {
+                _uploadProgress.value = null
+                onFinished(succeeded)
             }
         }
     }

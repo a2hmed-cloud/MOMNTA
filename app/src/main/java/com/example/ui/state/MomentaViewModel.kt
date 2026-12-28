@@ -310,45 +310,59 @@ class MomentaViewModel(
         tags: List<String>,
         coverKey: String,
         originMoment: Moment? = null,
-        onCreated: (String) -> Unit
+        onCreated: (String) -> Unit,
+        onFinished: () -> Unit = {}
     ) {
         val prof = (profileState.value as? UiState.Success)?.data
         val displayName = prof?.displayName?.ifBlank { "Member" } ?: "Member"
         val pseudonym = prof?.pseudonym.orEmpty()
         viewModelScope.launch {
-            val hasLocalCover = com.example.core.common.isLocalPickedImageUri(coverKey)
-            val initialCover = if (hasLocalCover) "studio" else coverKey
+            try {
+                val hasLocalCover = com.example.core.common.isLocalPickedImageUri(coverKey)
+                val initialCover = if (hasLocalCover) "studio" else coverKey
 
-            val res = container.momentRepository.createMoment(
-                ownerDisplayName = displayName,
-                ownerPseudonym = pseudonym,
-                title = title,
-                description = description,
-                purpose = purpose,
-                type = type,
-                visibility = visibility,
-                participation = participation,
-                tags = tags,
-                coverKey = initialCover,
-                originMoment = originMoment
-            )
-            res.onSuccess { id ->
-                if (hasLocalCover) {
-                    val upload = container.mediaStorageRepository.uploadMomentCover(
-                        momentId = id,
-                        localUri = android.net.Uri.parse(coverKey)
-                    )
-                    upload.onSuccess { uploaded ->
-                        container.momentRepository.updateMomentCover(id, uploaded.downloadUrl)
-                    }.onFailure { err ->
-                        _feedbackMessage.value = err.localizedMessage
-                            ?: "Moment created with default cover — photo could not be saved."
+                val res = container.momentRepository.createMoment(
+                    ownerDisplayName = displayName,
+                    ownerPseudonym = pseudonym,
+                    title = title,
+                    description = description,
+                    purpose = purpose,
+                    type = type,
+                    visibility = visibility,
+                    participation = participation,
+                    tags = tags,
+                    coverKey = initialCover,
+                    originMoment = originMoment
+                )
+                res.onSuccess { id ->
+                    if (hasLocalCover) {
+                        val parsedUri = runCatching { android.net.Uri.parse(coverKey) }.getOrNull()
+                        if (parsedUri != null) {
+                            val upload = container.mediaStorageRepository.uploadMomentCover(
+                                momentId = id,
+                                localUri = parsedUri
+                            )
+                            upload.onSuccess { uploaded ->
+                                container.momentRepository.updateMomentCover(id, uploaded.downloadUrl)
+                            }.onFailure { err ->
+                                _feedbackMessage.value = err.localizedMessage
+                                    ?: "Moment created with default cover — photo could not be saved."
+                            }
+                        }
                     }
+                    clearAiSuggestion()
+                    if (id.isNotBlank()) {
+                        onCreated(id)
+                    }
+                }.onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not create Moment."
                 }
-                clearAiSuggestion()
-                onCreated(id)
-            }.onFailure {
-                _feedbackMessage.value = it.localizedMessage ?: "Could not create Moment."
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _feedbackMessage.value = e.localizedMessage ?: "Could not create Moment."
+            } finally {
+                onFinished()
             }
         }
     }

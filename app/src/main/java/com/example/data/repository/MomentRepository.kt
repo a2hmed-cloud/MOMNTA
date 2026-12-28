@@ -355,17 +355,24 @@ class MomentRepository(private val db: FirebaseFirestore) {
 
             docRef.set(payload).await()
 
-            // Record initial event history
-            docRef.collection("events").document().set(
-                mapOf(
-                    "momentId" to docRef.id,
-                    "actorId" to uid,
-                    "actorName" to ownerDisplayName.take(60),
-                    "eventType" to if (originMoment != null) "REMIXED" else "CREATED",
-                    "summary" to if (originMoment != null) "Created as a Ripple from \"${originMoment.title.take(60)}\"" else "Moment entered Active lifecycle",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val safeActorName = ownerDisplayName.trim().take(60).ifBlank { "Member" }
+            // Record initial event history best-effort so a transient event write failure cannot orphan the Moment
+            try {
+                docRef.collection("events").document().set(
+                    mapOf(
+                        "momentId" to docRef.id,
+                        "actorId" to uid,
+                        "actorName" to safeActorName,
+                        "eventType" to if (originMoment != null) "REMIXED" else "CREATED",
+                        "summary" to if (originMoment != null) "Created as a Ripple from \"${originMoment.title.take(60)}\"" else "Moment entered Active lifecycle",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, "${docRef.path}/events")
+            }
 
             // Update origin Moment remix counter & dispatch calm attributed Ripple notifications
             if (originMoment != null && originMoment.id.isNotBlank()) {
@@ -732,15 +739,18 @@ class MomentRepository(private val db: FirebaseFirestore) {
         val path = "moments/${moment.id}/contributions"
         return try {
             val uid = requireUserId()
+            val safeMomentId = moment.id.trim()
+            require(safeMomentId.isNotBlank()) { "Invalid Moment ID." }
             require(body.trim().isNotEmpty() || structuredAnswer.trim().isNotEmpty() || imageUri.isNotBlank()) {
                 "Contribution content cannot be empty."
             }
-            val contribRef = db.collection("moments").document(moment.id).collection("contributions").document()
+            val safeAuthorName = authorName.trim().take(60).ifBlank { "Member" }
+            val contribRef = db.collection("moments").document(safeMomentId).collection("contributions").document()
             val payload = mutableMapOf<String, Any?>(
-                "momentId" to moment.id,
+                "momentId" to safeMomentId,
                 "momentOwnerId" to moment.ownerId,
                 "authorId" to uid,
-                "authorName" to authorName.trim().take(60).ifBlank { "Member" },
+                "authorName" to safeAuthorName,
                 "authorPseudonym" to authorPseudonym.trim().take(40),
                 "contentType" to contentType.name,
                 "body" to body.trim().take(2000),
@@ -760,24 +770,36 @@ class MomentRepository(private val db: FirebaseFirestore) {
             } else {
                 moment.lifecycle
             }
-            db.collection("moments").document(moment.id).update(
-                mapOf(
-                    "contributionCount" to FieldValue.increment(1L),
-                    "lifecycle" to nextLifecycle,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            try {
+                db.collection("moments").document(safeMomentId).update(
+                    mapOf(
+                        "contributionCount" to FieldValue.increment(1L),
+                        "lifecycle" to nextLifecycle,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.UPDATE, "moments/$safeMomentId")
+            }
 
-            db.collection("moments").document(moment.id).collection("events").document().set(
-                mapOf(
-                    "momentId" to moment.id,
-                    "actorId" to uid,
-                    "actorName" to authorName.take(60),
-                    "eventType" to "CONTRIBUTED",
-                    "summary" to "Added a ${contentType.labelEn.lowercase()} contribution",
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            try {
+                db.collection("moments").document(safeMomentId).collection("events").document().set(
+                    mapOf(
+                        "momentId" to safeMomentId,
+                        "actorId" to uid,
+                        "actorName" to safeAuthorName,
+                        "eventType" to "CONTRIBUTED",
+                        "summary" to "Added a ${contentType.labelEn.lowercase()} contribution",
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.CREATE, "moments/$safeMomentId/events")
+            }
 
             try {
                 db.collection("users").document(uid).update(
