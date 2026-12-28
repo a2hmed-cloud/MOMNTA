@@ -119,8 +119,50 @@ service cloud.firestore {
              data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
              isOptString(data, 'body', 280) &&
              isOptString(data, 'targetId', 128) &&
+             (!('category' in data) || data.category in ['MY_MOMENTS', 'CONTRIBUTIONS', 'RIPPLE_ACTIVITY', 'CONNECTIONS', 'MESSAGES', 'INTEREST_DISCOVERY', 'SYSTEM']) &&
+             isOptString(data, 'groupKey', 128) &&
+             isOptString(data, 'dedupKey', 128) &&
+             (!('descendantActivity' in data) || data.descendantActivity is bool) &&
+             isOptString(data, 'reason', 200) &&
              data.read is bool &&
              isValidServerTs(data.createdAt);
+    }
+
+    function isValidCategoryPref(p) {
+      return p is map &&
+             p.keys().hasAll(['pushEnabled', 'inAppEnabled', 'frequency', 'priority']) &&
+             p.keys().hasOnly(['pushEnabled', 'inAppEnabled', 'frequency', 'priority']) &&
+             p.pushEnabled is bool &&
+             p.inAppEnabled is bool &&
+             p.frequency in ['INSTANT', 'GROUPED', 'DIGEST', 'OFF'] &&
+             p.priority in ['LOW', 'NORMAL', 'HIGH'];
+    }
+
+    function isValidNotificationPrefs(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.quietHoursEnabled is bool &&
+             data.quietStartHour is int && data.quietStartHour >= 0 && data.quietStartHour <= 23 &&
+             data.quietEndHour is int && data.quietEndHour >= 0 && data.quietEndHour <= 23 &&
+             data.groupingEnabled is bool &&
+             data.digestHour is int && data.digestHour >= 0 && data.digestHour <= 23 &&
+             data.maxDailyInterestPushes is int && data.maxDailyInterestPushes >= 0 && data.maxDailyInterestPushes <= 10 &&
+             isValidCategoryPref(data.myMoments) &&
+             isValidCategoryPref(data.contributions) &&
+             isValidCategoryPref(data.rippleActivity) &&
+             isValidCategoryPref(data.connections) &&
+             isValidCategoryPref(data.messages) &&
+             isValidCategoryPref(data.interestDiscovery) &&
+             isValidCategoryPref(data.system) &&
+             isValidServerTs(data.updatedAt);
+    }
+
+    function isValidInterestSignal(data) {
+      return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
+             data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 60 &&
+             data.weightedScore is number && data.weightedScore >= 0 && data.weightedScore <= 500 &&
+             data.eventCount is int && data.eventCount >= 1 && data.eventCount <= 100000 &&
+             data.lastSignalType in ['OPEN', 'RESONATE', 'SAVE', 'JOIN', 'CONTRIBUTE', 'RIPPLE'] &&
+             isValidServerTs(data.updatedAt);
     }
 
     function isValidMoment(data) {
@@ -139,6 +181,7 @@ service cloud.firestore {
              isOptString(data, 'originMomentId', 128) &&
              isOptString(data, 'originTitle', 120) &&
              isOptString(data, 'originOwnerId', 128) &&
+             isOptString(data, 'rootMomentId', 128) &&
              data.rippleGeneration is int && data.rippleGeneration >= 0 && data.rippleGeneration <= 50 &&
              isBoundedStringList(data.participantUids, 100) &&
              isBoundedStringList(data.invitedUids, 50) &&
@@ -242,6 +285,7 @@ service cloud.firestore {
              (!('memberNames' in data) || isBoundedStringList(data.memberNames, 10)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              isOptString(data, 'lastMessagePreview', 200) &&
+             (!('conversationKind' in data) || data.conversationKind in ['DIRECT', 'GROUP']) &&
              isOptString(data, 'originMomentId', 128) &&
              isValidServerTs(data.createdAt) &&
              isValidServerTs(data.updatedAt);
@@ -255,6 +299,12 @@ service cloud.firestore {
              data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
              data.senderId in data.memberUids &&
              isBoundedStringList(data.readByUids, 10) &&
+             (!('messageType' in data) || data.messageType in ['TEXT', 'MOMENT_SHARE']) &&
+             isOptString(data, 'sharedMomentId', 128) &&
+             isOptString(data, 'sharedMomentTitle', 120) &&
+             isOptString(data, 'sharedMomentType', 40) &&
+             (!('sharedMomentVisibility' in data) || data.sharedMomentVisibility in ['PUBLIC', 'CONNECTIONS', 'INVITE_ONLY']) &&
+             (!('sharedRipple' in data) || data.sharedRipple is bool) &&
              isValidServerTs(data.createdAt);
     }
 
@@ -319,17 +369,40 @@ service cloud.firestore {
         allow get, list: if isOwner(userId);
         allow create: if isOwner(userId) &&
                          isValidId(docId) &&
-                         incoming().userId == request.auth.uid &&
-                         incoming().keys().hasAll(['userId', 'activityVisibility', 'defaultArchiveConsent', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['userId', 'email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
-                         isValidUserPrivateInfo(incoming());
+                         incoming().userId == request.auth.uid && (
+                           (docId == 'notificationPrefs' &&
+                            incoming().keys().hasAll(['userId', 'quietHoursEnabled', 'quietStartHour', 'quietEndHour', 'groupingEnabled', 'digestHour', 'maxDailyInterestPushes', 'myMoments', 'contributions', 'rippleActivity', 'connections', 'messages', 'interestDiscovery', 'system', 'updatedAt']) &&
+                            incoming().keys().hasOnly(['userId', 'quietHoursEnabled', 'quietStartHour', 'quietEndHour', 'groupingEnabled', 'digestHour', 'maxDailyInterestPushes', 'myMoments', 'contributions', 'rippleActivity', 'connections', 'messages', 'interestDiscovery', 'system', 'updatedAt']) &&
+                            isValidNotificationPrefs(incoming())) ||
+                           (docId != 'notificationPrefs' &&
+                            incoming().keys().hasAll(['userId', 'activityVisibility', 'defaultArchiveConsent', 'createdAt', 'updatedAt']) &&
+                            incoming().keys().hasOnly(['userId', 'email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'createdAt', 'updatedAt']) &&
+                            isValidUserPrivateInfo(incoming()))
+                         );
         allow update: if isOwner(userId) &&
                          isValidId(docId) &&
-                         isValidUserPrivateInfo(incoming()) &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'updatedAt']);
+                         incoming().userId == existing().userId && (
+                           (docId == 'notificationPrefs' &&
+                            incoming().keys().hasOnly(['userId', 'quietHoursEnabled', 'quietStartHour', 'quietEndHour', 'groupingEnabled', 'digestHour', 'maxDailyInterestPushes', 'myMoments', 'contributions', 'rippleActivity', 'connections', 'messages', 'interestDiscovery', 'system', 'updatedAt']) &&
+                            isValidNotificationPrefs(incoming())) ||
+                           (docId != 'notificationPrefs' &&
+                            isValidUserPrivateInfo(incoming()) &&
+                            incoming().createdAt == existing().createdAt &&
+                            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'realName', 'activityVisibility', 'defaultArchiveConsent', 'notificationsEnabled', 'updatedAt']))
+                         );
         allow delete: if isOwner(userId) && isValidId(docId);
+      }
+
+      // Owner-only behavioral interest signals (never exposed publicly)
+      match /interestSignals/{signalId} {
+        allow get, list: if isOwner(userId);
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(signalId) &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().keys().hasAll(['userId', 'topic', 'weightedScore', 'eventCount', 'lastSignalType', 'updatedAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'topic', 'weightedScore', 'eventCount', 'lastSignalType', 'updatedAt']) &&
+                                 isValidInterestSignal(incoming());
+        allow delete: if isOwner(userId) && isValidId(signalId);
       }
 
       // Owner-only FCM device registration tokens
@@ -373,7 +446,7 @@ service cloud.firestore {
                          incoming().read == false &&
                          isNotBlocked(userId, request.auth.uid) &&
                          incoming().keys().hasAll(['userId', 'actorId', 'kind', 'title', 'read', 'createdAt']) &&
-                         incoming().keys().hasOnly(['userId', 'actorId', 'actorName', 'kind', 'title', 'body', 'targetId', 'read', 'createdAt']) &&
+                         incoming().keys().hasOnly(['userId', 'actorId', 'actorName', 'kind', 'title', 'body', 'targetId', 'category', 'groupKey', 'dedupKey', 'descendantActivity', 'reason', 'read', 'createdAt']) &&
                          isValidNotification(incoming());
         allow update: if isOwner(userId) &&
                          isValidId(notificationId) &&
@@ -408,7 +481,7 @@ service cloud.firestore {
                        incoming().contributionCount == 0 &&
                        incoming().remixCount == 0 &&
                        incoming().keys().hasAll(['ownerId', 'ownerDisplayName', 'title', 'description', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'participantUids', 'invitedUids', 'moderatorUids', 'rippleGeneration', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'ownerDisplayName', 'ownerPseudonym', 'title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'originMomentId', 'originTitle', 'originOwnerId', 'rippleGeneration', 'participantUids', 'invitedUids', 'moderatorUids', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'ownerDisplayName', 'ownerPseudonym', 'title', 'description', 'purpose', 'type', 'visibility', 'participation', 'lifecycle', 'tags', 'coverKey', 'originMomentId', 'originTitle', 'originOwnerId', 'rootMomentId', 'rippleGeneration', 'participantUids', 'invitedUids', 'moderatorUids', 'resonatedCount', 'contributionCount', 'remixCount', 'participantCount', 'createdAt', 'updatedAt']) &&
                        isValidMoment(incoming());
 
       // Terminal state lock: ARCHIVED Moments are strictly read-only.
@@ -667,7 +740,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                        incoming().keys().hasAll(['memberUids', 'title', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'originMomentId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'conversationKind', 'originMomentId', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming());
 
       allow update: if isSignedIn() &&
@@ -690,7 +763,7 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'createdAt']) &&
                          isValidMessage(incoming());
 
         allow update: if isSignedIn() &&

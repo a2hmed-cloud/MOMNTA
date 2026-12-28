@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -26,11 +27,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
-import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Share
@@ -38,17 +39,19 @@ import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,19 +62,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.common.cachePickedImageToLocalFile
 import com.example.core.common.formatRelativeMomentTime
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialCoverImage
 import com.example.core.designsystem.EditorialErrorBanner
 import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.EditorialSecondaryButton
 import com.example.core.designsystem.LifecyclePill
+import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaWindowClass
+import com.example.core.designsystem.MomentImageViewerData
+import com.example.core.designsystem.MomentImageViewerDialog
 import com.example.core.designsystem.MutedPurple
 import com.example.core.designsystem.NeutralAccent
 import com.example.core.designsystem.WarmBlack
@@ -85,15 +90,21 @@ import com.example.core.designsystem.WarmSurface
 import com.example.core.designsystem.WarmWarning
 import com.example.core.designsystem.momentTypeIcon
 import com.example.core.designsystem.visibilityIcon
+import com.example.data.repository.SocialRepository
 import com.example.domain.model.ArchiveConsentState
 import com.example.domain.model.ArchiveRequest
 import com.example.domain.model.Contribution
 import com.example.domain.model.ContributionContentType
+import com.example.domain.model.Conversation
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentEvent
 import com.example.domain.model.MomentLifecycle
+import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
 import com.example.ui.state.UiState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -104,6 +115,7 @@ fun MomentDetailScreen(
     contributions: List<Contribution>,
     events: List<MomentEvent>,
     rippleBranches: List<Moment> = emptyList(),
+    conversations: List<Conversation> = emptyList(),
     uploadProgress: Float? = null,
     isResonated: Boolean,
     archiveRequests: List<ArchiveRequest>,
@@ -113,8 +125,10 @@ fun MomentDetailScreen(
     onJoin: () -> Unit,
     onRemix: (Moment) -> Unit,
     onOpenOrigin: (String) -> Unit,
+    onOpenRippleExplorer: (rootId: String, focusId: String, mode: RippleViewMode) -> Unit = { _, _, _ -> },
+    onShareToConversation: (Conversation, Moment) -> Unit = { _, _ -> },
     onAddContribution: (ContributionContentType, String, String, String, String, String) -> Unit,
-    onEditMoment: (String, String, String, com.example.domain.model.MomentVisibility, ParticipationPermission, List<String>) -> Unit = { _, _, _, _, _, _ -> },
+    onEditMoment: (String, String, String, MomentVisibility, ParticipationPermission, List<String>) -> Unit = { _, _, _, _, _, _ -> },
     onEditContribution: (Contribution, String, String, String) -> Unit = { _, _, _, _ -> },
     onDeleteContribution: (Contribution) -> Unit = {},
     onInitiateClosing: () -> Unit,
@@ -124,11 +138,19 @@ fun MomentDetailScreen(
     onReport: (String, String) -> Unit
 ) {
     val context = LocalContext.current
+    val windowClass = LocalMomentaWindowClass.current
+    val isTablet = windowClass != MomentaWindowClass.COMPACT
+
     var showComposer by remember { mutableStateOf(false) }
     var showEditMomentDialog by remember { mutableStateOf(false) }
+    var showShareToChatDialog by remember { mutableStateOf(false) }
     var editingContribution by remember { mutableStateOf<Contribution?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("") }
+    var viewerData by remember { mutableStateOf<MomentImageViewerData?>(null) }
+    var tabletRightTab by remember { mutableIntStateOf(0) } // 0 = Contributions, 1 = Ripples, 2 = History
+
+    val moment = (momentState as? UiState.Success)?.data
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -139,9 +161,8 @@ fun MomentDetailScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
+                .let { if (isTablet) it.widthIn(max = 1280.dp) else it.widthIn(max = 640.dp) }
         ) {
-            val moment = (momentState as? UiState.Success)?.data
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -160,6 +181,18 @@ fun MomentDetailScreen(
                                 modifier = Modifier.testTag("detail_edit_moment_btn")
                             ) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Edit Moment", tint = WarmIvory)
+                            }
+                        }
+                        if (moment.visibilityEnum != MomentVisibility.PRIVATE && conversations.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showShareToChatDialog = true },
+                                modifier = Modifier.testTag("detail_share_chat_btn")
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Outlined.Send,
+                                    contentDescription = if (isArabic) "إرسال في محادثة" else "Send to chat",
+                                    tint = NeutralAccent
+                                )
                             }
                         }
                         IconButton(onClick = {
@@ -214,366 +247,539 @@ fun MomentDetailScreen(
                             )
                         val myContributions = contributions.filter { it.authorId == currentUserId }
                         val myPendingConsent = myContributions.isNotEmpty() && myContributions.any { it.consentEnum == ArchiveConsentState.PENDING }
-
-                        // Archive invariant: ARCHIVED view shows ONLY consent-APPROVED contributions
                         val visibleContributions = if (isArchived) {
                             contributions.filter { it.consentEnum == ArchiveConsentState.APPROVED }
                         } else contributions
+                        val rootId = moment.effectiveRootMomentId.ifBlank { moment.id }
 
-                        LazyColumn(
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 36.dp),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            item {
-                                if (moment.coverKey.isNotBlank()) {
-                                    EditorialCoverImage(
-                                        coverKey = moment.coverKey,
-                                        contentDescription = moment.title,
-                                        aspectRatio = 16f / 9f,
-                                        modifier = Modifier.clip(RoundedCornerShape(16.dp))
-                                    )
-                                    Spacer(Modifier.height(14.dp))
-                                }
-
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    EditorialChip(
-                                        label = moment.momentTypeEnum.label(isArabic),
-                                        selected = true,
-                                        icon = momentTypeIcon(moment.momentTypeEnum),
-                                        accentColor = NeutralAccent
-                                    )
-                                    LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)
-                                    EditorialChip(
-                                        label = moment.visibilityEnum.label(isArabic),
-                                        icon = visibilityIcon(moment.visibilityEnum)
-                                    )
-                                }
-
-                                if (moment.isRemix && moment.originMomentId.isNotBlank()) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MutedPurple.copy(alpha = 0.14f),
-                                        border = BorderStroke(1.dp, MutedPurple.copy(alpha = 0.4f)),
-                                        onClick = { onOpenOrigin(moment.originMomentId) },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.padding(12.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(16.dp))
-                                            Text(
-                                                text = if (isArabic) "أثر متتابع (الجيل ${moment.rippleGeneration}) من: ${moment.originTitle}" else "Ripple Gen ${moment.rippleGeneration} · Origin: ${moment.originTitle}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = WarmIvory
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(12.dp))
-                                Text(moment.title, style = MaterialTheme.typography.headlineLarge, color = WarmIvory)
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = "${moment.ownerDisplayName}${if (moment.ownerPseudonym.isNotBlank()) " · @${moment.ownerPseudonym}" else ""} · ${moment.participationEnum.label(isArabic)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = WarmSecondaryText
+                        val headerAndMetaBlock: @Composable () -> Unit = {
+                            if (moment.coverKey.isNotBlank()) {
+                                EditorialCoverImage(
+                                    coverKey = moment.coverKey,
+                                    contentDescription = moment.title,
+                                    aspectRatio = 16f / 9f,
+                                    onClick = {
+                                        viewerData = MomentImageViewerData(
+                                            imageKey = moment.coverKey,
+                                            title = moment.title,
+                                            subtitle = moment.ownerDisplayName + if (moment.purpose.isNotBlank()) " · ${moment.purpose}" else "",
+                                            badge = moment.momentTypeEnum.label(isArabic)
+                                        )
+                                    },
+                                    modifier = Modifier.clip(RoundedCornerShape(16.dp))
                                 )
-                                if (moment.purpose.isNotBlank()) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Text(
-                                        text = moment.purpose,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = NeutralAccent
-                                    )
-                                }
-                                Spacer(Modifier.height(12.dp))
-                                Text(moment.description, style = MaterialTheme.typography.bodyLarge, color = WarmIvory)
-
-                                if (moment.tags.isNotEmpty()) {
-                                    Spacer(Modifier.height(12.dp))
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        moment.tags.forEach { tag ->
-                                            EditorialChip(label = "#$tag")
-                                        }
-                                    }
-                                }
-
-                                Spacer(Modifier.height(16.dp))
-                                // Interaction bar (Impact vocabulary, no popularity scoreboard)
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    EditorialChip(
-                                        label = if (isResonated) stringResource(R.string.action_resonate) else stringResource(R.string.action_resonate_verb),
-                                        selected = isResonated,
-                                        accentColor = MutedPurple,
-                                        onClick = onResonate,
-                                        modifier = Modifier.testTag("detail_resonate_btn")
-                                    )
-                                    if (!isOwner && !isArchived && !isClosing && moment.participationEnum == ParticipationPermission.OPEN) {
-                                        EditorialChip(
-                                            label = if (isJoined) stringResource(R.string.action_joined) else stringResource(R.string.action_join),
-                                            selected = isJoined,
-                                            accentColor = NeutralAccent,
-                                            onClick = onJoin
-                                        )
-                                    }
-                                    EditorialChip(
-                                        label = stringResource(R.string.action_remix),
-                                        icon = Icons.Rounded.Hub,
-                                        accentColor = MutedPurple,
-                                        onClick = { onRemix(moment) },
-                                        modifier = Modifier.testTag("detail_ripple_btn")
-                                    )
-                                }
+                                Spacer(Modifier.height(14.dp))
                             }
 
-                            // Consent-Based Archive Workflow Card (visible in CLOSING / ARCHIVED or to Owner)
-                            if (isClosing || isArchived || (isOwner && contributions.isNotEmpty())) {
-                                item {
-                                    Surface(
-                                        shape = RoundedCornerShape(16.dp),
-                                        color = WarmSurface,
-                                        border = BorderStroke(1.dp, if (isClosing) WarmWarning.copy(alpha = 0.5f) else WarmBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Column(
-                                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                                            modifier = Modifier.padding(16.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                            ) {
-                                                Icon(Icons.Outlined.Lock, contentDescription = null, tint = if (isArchived) NeutralAccent else WarmWarning, modifier = Modifier.size(18.dp))
-                                                Text(
-                                                    text = if (isArchived) stringResource(R.string.archive_read_only) else stringResource(R.string.archive_title),
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = WarmIvory
-                                                )
-                                            }
-                                            Text(
-                                                text = when {
-                                                    isArchived -> if (isArabic) "أرشيف دائم للقراءة فقط. تُعرض هنا المساهمات التي وافق أصحابها صراحةً فقط." else "Permanent read-only archive. Only contributions approved by their authors appear here."
-                                                    isClosing -> if (isArabic) "هذه اللحظة قيد الإغلاق. يملك كل مساهم قرار حفظ مساهمته بشكل مستقل ولا يمكن للمالك تجاوز قراره." else "This Moment is closing. Each contributor independently approves or declines preservation — owners cannot override."
-                                                    else -> if (isArabic) "عند جاهزية الإغلاق، سيُطلب من كل مساهم الموافقة بشكل مستقل قبل الأرشفة." else "When ready to close, every contributor will receive an individual consent request before archiving."
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = WarmSecondaryText
-                                            )
-
-                                            // Contributor's own consent decision
-                                            if ((isClosing || isArchived) && myContributions.isNotEmpty()) {
-                                                Text(
-                                                    text = if (myPendingConsent) stringResource(R.string.archive_pending) else "Your choice: ${myContributions.first().consentEnum.label(isArabic)}",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = NeutralAccent
-                                                )
-                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                    EditorialChip(
-                                                        label = stringResource(R.string.archive_approve),
-                                                        selected = myContributions.first().consentEnum == ArchiveConsentState.APPROVED,
-                                                        accentColor = WarmSuccess,
-                                                        onClick = { onRespondConsent(ArchiveConsentState.APPROVED) },
-                                                        modifier = Modifier.testTag("consent_approve_btn")
-                                                    )
-                                                    EditorialChip(
-                                                        label = stringResource(R.string.archive_decline),
-                                                        selected = myContributions.first().consentEnum == ArchiveConsentState.DECLINED,
-                                                        accentColor = WarmDanger,
-                                                        onClick = { onRespondConsent(ArchiveConsentState.DECLINED) },
-                                                        modifier = Modifier.testTag("consent_decline_btn")
-                                                    )
-                                                }
-                                            }
-
-                                            // Owner workflow controls
-                                            if (isOwner && !isClosing && !isArchived) {
-                                                EditorialSecondaryButton(
-                                                    text = if (isArabic) "بدء الإغلاق وطلب الموافقات" else "Initiate Closing & Request Consent",
-                                                    onClick = onInitiateClosing,
-                                                    testTag = "initiate_closing_btn"
-                                                )
-                                            }
-                                            if (isOwner && isClosing) {
-                                                val approved = archiveRequests.count { it.statusEnum == ArchiveConsentState.APPROVED }
-                                                val declined = archiveRequests.count { it.statusEnum == ArchiveConsentState.DECLINED }
-                                                val pending = archiveRequests.count { it.statusEnum == ArchiveConsentState.PENDING }
-                                                Text(
-                                                    text = "$approved approved · $declined declined · $pending pending",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = WarmSecondaryText
-                                                )
-                                                EditorialPrimaryButton(
-                                                    text = if (isArabic) "تثبيت الأرشيف للقراءة فقط" else "Finalize Read-Only Archive",
-                                                    onClick = onFinalizeArchive,
-                                                    testTag = "finalize_archive_btn"
-                                                )
-                                            }
-
-                                            // Optional AI Archive Summary (strictly approved contributions)
-                                            if (isArchived) {
-                                                EditorialChip(
-                                                    label = if (isArabic) "ملخص الأرشيف (مساعد هادئ)" else "Summarize Approved Archive",
-                                                    icon = Icons.Outlined.AutoAwesome,
-                                                    accentColor = MutedPurple,
-                                                    onClick = onGenerateArchiveSummary
-                                                )
-                                                when (archiveSummaryState) {
-                                                    is UiState.Loading -> CircularProgressIndicator(color = MutedPurple, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                                    is UiState.Error -> Text(archiveSummaryState.message, style = MaterialTheme.typography.bodySmall, color = WarmDanger)
-                                                    is UiState.Success -> Surface(
-                                                        shape = RoundedCornerShape(10.dp),
-                                                        color = WarmElevatedSurface
-                                                    ) {
-                                                        Text(
-                                                            text = archiveSummaryState.data,
-                                                            style = MaterialTheme.typography.bodyMedium,
-                                                            color = WarmIvory,
-                                                            modifier = Modifier.padding(12.dp)
-                                                        )
-                                                    }
-                                                    null -> {}
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                EditorialChip(
+                                    label = moment.momentTypeEnum.label(isArabic),
+                                    selected = true,
+                                    icon = momentTypeIcon(moment.momentTypeEnum),
+                                    accentColor = NeutralAccent
+                                )
+                                LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)
+                                EditorialChip(
+                                    label = moment.visibilityEnum.label(isArabic),
+                                    icon = visibilityIcon(moment.visibilityEnum)
+                                )
                             }
 
-                            // Contributions Header & Composer Trigger
-                            item {
-                                HorizontalDivider(color = WarmBorder)
+                            if (moment.isRemix && moment.originMomentId.isNotBlank()) {
                                 Spacer(Modifier.height(10.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = MutedPurple.copy(alpha = 0.14f),
+                                    border = BorderStroke(1.dp, MutedPurple.copy(alpha = 0.4f)),
+                                    onClick = { onOpenOrigin(moment.originMomentId) },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(
-                                        text = if (isArchived) {
-                                            if (isArabic) "المساهمات الموافق على حفظها" else "Consented Contributions"
-                                        } else {
-                                            if (isArabic) "المساهمات" else "Contributions"
-                                        },
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = WarmIvory
-                                    )
-                                    if (canContribute) {
-                                        EditorialChip(
-                                            label = if (showComposer) stringResource(R.string.action_cancel) else stringResource(R.string.action_contribute),
-                                            selected = !showComposer,
-                                            accentColor = MutedPurple,
-                                            onClick = { showComposer = !showComposer },
-                                            modifier = Modifier.testTag("toggle_contribution_composer_btn")
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (showComposer && canContribute) {
-                                item {
-                                    ContributionComposer(
-                                        isArabic = isArabic,
-                                        onSubmit = { type, body, link, img, prompt, answer ->
-                                            onAddContribution(type, body, link, img, prompt, answer)
-                                            showComposer = false
-                                        }
-                                    )
-                                }
-                            }
-
-                            if (uploadProgress != null) {
-                                item {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(12.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(16.dp))
                                         Text(
-                                            text = if (isArabic) "جارٍ رفع الصورة..." else "Uploading media…",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NeutralAccent
-                                        )
-                                        LinearProgressIndicator(
-                                            progress = { uploadProgress },
-                                            color = MutedPurple,
-                                            trackColor = WarmBorder,
-                                            modifier = Modifier.fillMaxWidth()
+                                            text = if (isArabic) "أثر متتابع (الجيل ${moment.rippleGeneration}) من: ${moment.originTitle}" else "Ripple Gen ${moment.rippleGeneration} · Origin: ${moment.originTitle}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = WarmIvory
                                         )
                                     }
                                 }
                             }
 
-                            if (visibleContributions.isEmpty()) {
-                                item {
+                            Spacer(Modifier.height(12.dp))
+                            Text(moment.title, style = MaterialTheme.typography.headlineLarge, color = WarmIvory)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "${moment.ownerDisplayName}${if (moment.ownerPseudonym.isNotBlank()) " · @${moment.ownerPseudonym}" else ""} · ${moment.participationEnum.label(isArabic)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = WarmSecondaryText
+                            )
+                            if (moment.purpose.isNotBlank()) {
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = moment.purpose,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = NeutralAccent
+                                )
+                            }
+                            Spacer(Modifier.height(12.dp))
+                            Text(moment.description, style = MaterialTheme.typography.bodyLarge, color = WarmIvory)
+
+                            if (moment.tags.isNotEmpty()) {
+                                Spacer(Modifier.height(12.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    moment.tags.forEach { tag ->
+                                        EditorialChip(label = "#$tag")
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.height(16.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                EditorialChip(
+                                    label = if (isResonated) stringResource(R.string.action_resonate) else stringResource(R.string.action_resonate_verb),
+                                    selected = isResonated,
+                                    accentColor = MutedPurple,
+                                    onClick = onResonate,
+                                    modifier = Modifier.testTag("detail_resonate_btn")
+                                )
+                                if (!isOwner && !isArchived && !isClosing && moment.participationEnum == ParticipationPermission.OPEN) {
+                                    EditorialChip(
+                                        label = if (isJoined) stringResource(R.string.action_joined) else stringResource(R.string.action_join),
+                                        selected = isJoined,
+                                        accentColor = NeutralAccent,
+                                        onClick = onJoin
+                                    )
+                                }
+                                EditorialChip(
+                                    label = stringResource(R.string.action_remix),
+                                    icon = Icons.Rounded.Hub,
+                                    accentColor = MutedPurple,
+                                    onClick = { onRemix(moment) },
+                                    modifier = Modifier.testTag("detail_ripple_btn")
+                                )
+                                EditorialChip(
+                                    label = if (isArabic) "خريطة التفرّع" else "Mind Map",
+                                    accentColor = NeutralAccent,
+                                    onClick = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.MIND_MAP) },
+                                    modifier = Modifier.testTag("detail_open_map_btn")
+                                )
+                            }
+                        }
+
+                        val archiveCardBlock: @Composable () -> Unit = {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = WarmSurface,
+                                border = BorderStroke(1.dp, if (isClosing) WarmWarning.copy(alpha = 0.5f) else WarmBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.padding(16.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = if (isArchived) NeutralAccent else WarmWarning, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = if (isArchived) stringResource(R.string.archive_read_only) else stringResource(R.string.archive_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = WarmIvory
+                                        )
+                                    }
                                     Text(
-                                        text = if (isArchived) {
-                                            if (isArabic) "لا توجد مساهمات موافق على حفظها في هذا الأرشيف." else "No contributions were approved for permanent preservation."
-                                        } else {
-                                            if (isArabic) "كن أول من يضيف مساهمة تشكّل هذه اللحظة." else "No contributions yet. Enter this Moment and add what comes next."
+                                        text = when {
+                                            isArchived -> if (isArabic) "أرشيف دائم للقراءة فقط. تُعرض هنا المساهمات التي وافق أصحابها صراحةً فقط." else "Permanent read-only archive. Only contributions approved by their authors appear here."
+                                            isClosing -> if (isArabic) "هذه اللحظة قيد الإغلاق. يملك كل مساهم قرار حفظ مساهمته بشكل مستقل ولا يمكن للمالك تجاوز قراره." else "This Moment is closing. Each contributor independently approves or declines preservation — owners cannot override."
+                                            else -> if (isArabic) "عند جاهزية الإغلاق، سيُطلب من كل مساهم الموافقة بشكل مستقل قبل الأرشفة." else "When ready to close, every contributor will receive an individual consent request before archiving."
                                         },
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = WarmSecondaryText
                                     )
-                                }
-                            } else {
-                                items(visibleContributions, key = { it.id }) { contrib ->
-                                    val canModify = contrib.authorId == currentUserId && !isArchived && !isClosing
-                                    ContributionCard(
-                                        contrib = contrib,
-                                        isArabic = isArabic,
-                                        canModify = canModify,
-                                        onEdit = { editingContribution = contrib },
-                                        onDelete = { onDeleteContribution(contrib) }
-                                    )
+                                    if ((isClosing || isArchived) && myContributions.isNotEmpty()) {
+                                        Text(
+                                            text = if (myPendingConsent) stringResource(R.string.archive_pending) else "Your choice: ${myContributions.first().consentEnum.label(isArabic)}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = NeutralAccent
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            EditorialChip(
+                                                label = stringResource(R.string.archive_approve),
+                                                selected = myContributions.first().consentEnum == ArchiveConsentState.APPROVED,
+                                                accentColor = WarmSuccess,
+                                                onClick = { onRespondConsent(ArchiveConsentState.APPROVED) },
+                                                modifier = Modifier.testTag("consent_approve_btn")
+                                            )
+                                            EditorialChip(
+                                                label = stringResource(R.string.archive_decline),
+                                                selected = myContributions.first().consentEnum == ArchiveConsentState.DECLINED,
+                                                accentColor = WarmDanger,
+                                                onClick = { onRespondConsent(ArchiveConsentState.DECLINED) },
+                                                modifier = Modifier.testTag("consent_decline_btn")
+                                            )
+                                        }
+                                    }
+                                    if (isOwner && !isClosing && !isArchived) {
+                                        EditorialSecondaryButton(
+                                            text = if (isArabic) "بدء الإغلاق وطلب الموافقات" else "Initiate Closing & Request Consent",
+                                            onClick = onInitiateClosing,
+                                            testTag = "initiate_closing_btn"
+                                        )
+                                    }
+                                    if (isOwner && isClosing) {
+                                        val approved = archiveRequests.count { it.statusEnum == ArchiveConsentState.APPROVED }
+                                        val declined = archiveRequests.count { it.statusEnum == ArchiveConsentState.DECLINED }
+                                        val pending = archiveRequests.count { it.statusEnum == ArchiveConsentState.PENDING }
+                                        Text(
+                                            text = "$approved approved · $declined declined · $pending pending",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = WarmSecondaryText
+                                        )
+                                        EditorialPrimaryButton(
+                                            text = if (isArabic) "تثبيت الأرشيف للقراءة فقط" else "Finalize Read-Only Archive",
+                                            onClick = onFinalizeArchive,
+                                            testTag = "finalize_archive_btn"
+                                        )
+                                    }
+                                    if (isArchived) {
+                                        EditorialChip(
+                                            label = if (isArabic) "ملخص الأرشيف (مساعد هادئ)" else "Summarize Approved Archive",
+                                            icon = Icons.Outlined.AutoAwesome,
+                                            accentColor = MutedPurple,
+                                            onClick = onGenerateArchiveSummary
+                                        )
+                                        when (archiveSummaryState) {
+                                            is UiState.Loading -> CircularProgressIndicator(color = MutedPurple, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                            is UiState.Error -> Text(archiveSummaryState.message, style = MaterialTheme.typography.bodySmall, color = WarmDanger)
+                                            is UiState.Success -> Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = WarmElevatedSurface
+                                            ) {
+                                                Text(
+                                                    text = archiveSummaryState.data,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = WarmIvory,
+                                                    modifier = Modifier.padding(12.dp)
+                                                )
+                                            }
+                                            null -> {}
+                                        }
+                                    }
                                 }
                             }
+                        }
 
-                            if (rippleBranches.isNotEmpty()) {
-                                item {
-                                    RippleBranchesSection(
-                                        branches = rippleBranches,
-                                        isArabic = isArabic,
-                                        onOpenBranch = onOpenOrigin
-                                    )
+                        if (isTablet) {
+                            // Dedicated two-pane tablet Moment Detail layout
+                            Row(modifier = Modifier.fillMaxSize().testTag("detail_tablet_split")) {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                                    modifier = Modifier.weight(0.5f).fillMaxHeight()
+                                ) {
+                                    item { headerAndMetaBlock() }
+                                    if (isClosing || isArchived || (isOwner && contributions.isNotEmpty())) {
+                                        item { archiveCardBlock() }
+                                    }
+                                }
+                                VerticalDivider(color = WarmBorder)
+                                Column(modifier = Modifier.weight(0.5f).fillMaxHeight()) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)
+                                    ) {
+                                        EditorialChip(
+                                            label = if (isArabic) "المساهمات (${visibleContributions.size})" else "Contributions (${visibleContributions.size})",
+                                            selected = tabletRightTab == 0,
+                                            accentColor = MutedPurple,
+                                            onClick = { tabletRightTab = 0 }
+                                        )
+                                        EditorialChip(
+                                            label = if (isArabic) "التفرعات (${rippleBranches.size})" else "Ripples (${rippleBranches.size})",
+                                            selected = tabletRightTab == 1,
+                                            accentColor = MutedPurple,
+                                            onClick = { tabletRightTab = 1 }
+                                        )
+                                        EditorialChip(
+                                            label = if (isArabic) "السجل (${events.size})" else "History (${events.size})",
+                                            selected = tabletRightTab == 2,
+                                            accentColor = NeutralAccent,
+                                            onClick = { tabletRightTab = 2 }
+                                        )
+                                    }
+                                    HorizontalDivider(color = WarmBorder)
+                                    LazyColumn(
+                                        contentPadding = PaddingValues(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        when (tabletRightTab) {
+                                            0 -> {
+                                                if (canContribute) {
+                                                    item {
+                                                        EditorialChip(
+                                                            label = if (showComposer) stringResource(R.string.action_cancel) else stringResource(R.string.action_contribute),
+                                                            selected = !showComposer,
+                                                            accentColor = MutedPurple,
+                                                            onClick = { showComposer = !showComposer },
+                                                            modifier = Modifier.testTag("toggle_contribution_composer_btn")
+                                                        )
+                                                    }
+                                                }
+                                                if (showComposer && canContribute) {
+                                                    item {
+                                                        ContributionComposer(
+                                                            isArabic = isArabic,
+                                                            onSubmit = { type, body, link, img, prompt, answer ->
+                                                                onAddContribution(type, body, link, img, prompt, answer)
+                                                                showComposer = false
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                                if (uploadProgress != null) {
+                                                    item {
+                                                        LinearProgressIndicator(
+                                                            progress = { uploadProgress },
+                                                            color = MutedPurple,
+                                                            trackColor = WarmBorder,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        )
+                                                    }
+                                                }
+                                                if (visibleContributions.isEmpty()) {
+                                                    item {
+                                                        Text(
+                                                            text = if (isArabic) "لا مساهمات بعد." else "No contributions yet.",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = WarmSecondaryText
+                                                        )
+                                                    }
+                                                } else {
+                                                    items(visibleContributions, key = { it.id }) { contrib ->
+                                                        val canModify = contrib.authorId == currentUserId && !isArchived && !isClosing
+                                                        ContributionCard(
+                                                            contrib = contrib,
+                                                            isArabic = isArabic,
+                                                            canModify = canModify,
+                                                            onEdit = { editingContribution = contrib },
+                                                            onDelete = { onDeleteContribution(contrib) },
+                                                            onImageClick = {
+                                                                viewerData = MomentImageViewerData(
+                                                                    imageKey = contrib.imageUri,
+                                                                    title = contrib.authorName.ifBlank { "Participant" },
+                                                                    subtitle = contrib.body.ifBlank { contrib.structuredAnswer },
+                                                                    badge = contrib.contentTypeEnum.label(isArabic)
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            1 -> {
+                                                item {
+                                                    RippleBranchesSection(
+                                                        branches = rippleBranches,
+                                                        isArabic = isArabic,
+                                                        onOpenBranch = onOpenOrigin,
+                                                        onOpenThread = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.THREAD) },
+                                                        onOpenMindMap = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.MIND_MAP) }
+                                                    )
+                                                }
+                                            }
+                                            2 -> {
+                                                if (events.isEmpty()) {
+                                                    item {
+                                                        Text(
+                                                            text = if (isArabic) "لا يوجد سجل بعد." else "No history events yet.",
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            color = WarmSecondaryText
+                                                        )
+                                                    }
+                                                } else {
+                                                    items(events, key = { it.id }) { ev ->
+                                                        Row(
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            modifier = Modifier.fillMaxWidth()
+                                                        ) {
+                                                            Text(
+                                                                text = "${ev.actorName}: ${ev.summary}",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = WarmSecondaryText,
+                                                                modifier = Modifier.weight(1f)
+                                                            )
+                                                            Spacer(Modifier.width(8.dp))
+                                                            Text(
+                                                                text = formatRelativeMomentTime(ev.createdAt?.toDate()?.time ?: 0L, isArabic),
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = NeutralAccent
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                        } else {
+                            // Mobile single-column Moment Detail layout
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 36.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
+                                item { headerAndMetaBlock() }
 
-                            if (events.isNotEmpty()) {
+                                if (isClosing || isArchived || (isOwner && contributions.isNotEmpty())) {
+                                    item { archiveCardBlock() }
+                                }
+
                                 item {
-                                    Spacer(Modifier.height(8.dp))
                                     HorizontalDivider(color = WarmBorder)
                                     Spacer(Modifier.height(10.dp))
-                                    Text(
-                                        text = if (isArabic) "السجل الزمني للحظة" else "Chronological History",
-                                        style = MaterialTheme.typography.titleLarge,
-                                        color = WarmIvory
-                                    )
-                                }
-                                items(events, key = { it.id }) { ev ->
                                     Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "${ev.actorName}: ${ev.summary}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = WarmSecondaryText,
-                                            modifier = Modifier.weight(1f)
+                                            text = if (isArchived) {
+                                                if (isArabic) "المساهمات الموافق على حفظها" else "Consented Contributions"
+                                            } else {
+                                                if (isArabic) "المساهمات" else "Contributions"
+                                            },
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = WarmIvory
                                         )
-                                        Spacer(Modifier.width(8.dp))
+                                        if (canContribute) {
+                                            EditorialChip(
+                                                label = if (showComposer) stringResource(R.string.action_cancel) else stringResource(R.string.action_contribute),
+                                                selected = !showComposer,
+                                                accentColor = MutedPurple,
+                                                onClick = { showComposer = !showComposer },
+                                                modifier = Modifier.testTag("toggle_contribution_composer_btn")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (showComposer && canContribute) {
+                                    item {
+                                        ContributionComposer(
+                                            isArabic = isArabic,
+                                            onSubmit = { type, body, link, img, prompt, answer ->
+                                                onAddContribution(type, body, link, img, prompt, answer)
+                                                showComposer = false
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (uploadProgress != null) {
+                                    item {
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = if (isArabic) "جارٍ رفع الصورة..." else "Uploading media…",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NeutralAccent
+                                            )
+                                            LinearProgressIndicator(
+                                                progress = { uploadProgress },
+                                                color = MutedPurple,
+                                                trackColor = WarmBorder,
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (visibleContributions.isEmpty()) {
+                                    item {
                                         Text(
-                                            text = formatRelativeMomentTime(ev.createdAt?.toDate()?.time ?: 0L, isArabic),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = NeutralAccent
+                                            text = if (isArchived) {
+                                                if (isArabic) "لا توجد مساهمات موافق على حفظها في هذا الأرشيف." else "No contributions were approved for permanent preservation."
+                                            } else {
+                                                if (isArabic) "كن أول من يضيف مساهمة تشكّل هذه اللحظة." else "No contributions yet. Enter this Moment and add what comes next."
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = WarmSecondaryText
                                         )
+                                    }
+                                } else {
+                                    items(visibleContributions, key = { it.id }) { contrib ->
+                                        val canModify = contrib.authorId == currentUserId && !isArchived && !isClosing
+                                        ContributionCard(
+                                            contrib = contrib,
+                                            isArabic = isArabic,
+                                            canModify = canModify,
+                                            onEdit = { editingContribution = contrib },
+                                            onDelete = { onDeleteContribution(contrib) },
+                                            onImageClick = {
+                                                viewerData = MomentImageViewerData(
+                                                    imageKey = contrib.imageUri,
+                                                    title = contrib.authorName.ifBlank { "Participant" },
+                                                    subtitle = contrib.body.ifBlank { contrib.structuredAnswer },
+                                                    badge = contrib.contentTypeEnum.label(isArabic)
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+
+                                item {
+                                    RippleBranchesSection(
+                                        branches = rippleBranches,
+                                        isArabic = isArabic,
+                                        onOpenBranch = onOpenOrigin,
+                                        onOpenThread = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.THREAD) },
+                                        onOpenMindMap = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.MIND_MAP) }
+                                    )
+                                }
+
+                                if (events.isNotEmpty()) {
+                                    item {
+                                        Spacer(Modifier.height(8.dp))
+                                        HorizontalDivider(color = WarmBorder)
+                                        Spacer(Modifier.height(10.dp))
+                                        Text(
+                                            text = if (isArabic) "السجل الزمني للحظة" else "Chronological History",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = WarmIvory
+                                        )
+                                    }
+                                    items(events, key = { it.id }) { ev ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "${ev.actorName}: ${ev.summary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = WarmSecondaryText,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                text = formatRelativeMomentTime(ev.createdAt?.toDate()?.time ?: 0L, isArabic),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = NeutralAccent
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -584,9 +790,57 @@ fun MomentDetailScreen(
         }
     }
 
-    if (showEditMomentDialog && (momentState as? UiState.Success)?.data != null) {
+    viewerData?.let { data ->
+        MomentImageViewerDialog(
+            data = data,
+            isArabic = isArabic,
+            onDismiss = { viewerData = null }
+        )
+    }
+
+    if (showShareToChatDialog && moment != null) {
+        AlertDialog(
+            onDismissRequest = { showShareToChatDialog = false },
+            containerColor = WarmSurface,
+            title = { Text(if (isArabic) "إرسال اللحظة في محادثة" else "Send to conversation", color = WarmIvory) },
+            text = {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.height(240.dp)
+                ) {
+                    items(conversations, key = { it.id }) { conv ->
+                        val title = SocialRepository.resolveConversationTitle(conv, currentUserId)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = WarmElevatedSurface,
+                            border = BorderStroke(1.dp, WarmBorder),
+                            onClick = {
+                                onShareToConversation(conv, moment)
+                                showShareToChatDialog = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(title, style = MaterialTheme.typography.titleSmall, color = WarmIvory, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (conv.lastMessagePreview.isNotBlank()) {
+                                    Text(conv.lastMessagePreview, style = MaterialTheme.typography.labelSmall, color = WarmSecondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareToChatDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = WarmSecondaryText)
+                }
+            }
+        )
+    }
+
+    if (showEditMomentDialog && moment != null) {
         EditMomentDialog(
-            moment = (momentState as UiState.Success).data!!,
+            moment = moment,
             isArabic = isArabic,
             onDismiss = { showEditMomentDialog = false },
             onSave = onEditMoment
@@ -602,8 +856,7 @@ fun MomentDetailScreen(
         )
     }
 
-    if (showReportDialog && (momentState as? UiState.Success)?.data != null) {
-        val m = (momentState as UiState.Success).data!!
+    if (showReportDialog && moment != null) {
         AlertDialog(
             onDismissRequest = { showReportDialog = false },
             containerColor = WarmSurface,
@@ -619,7 +872,7 @@ fun MomentDetailScreen(
             confirmButton = {
                 TextButton(onClick = {
                     if (reportReason.trim().length >= 3) {
-                        onReport(m.id, reportReason.trim())
+                        onReport(moment.id, reportReason.trim())
                         reportReason = ""
                         showReportDialog = false
                     }
@@ -763,7 +1016,8 @@ private fun ContributionCard(
     isArabic: Boolean,
     canModify: Boolean = false,
     onEdit: () -> Unit = {},
-    onDelete: () -> Unit = {}
+    onDelete: () -> Unit = {},
+    onImageClick: (() -> Unit)? = null
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -812,6 +1066,7 @@ private fun ContributionCard(
                     coverKey = contrib.imageUri,
                     contentDescription = "Contribution visual",
                     aspectRatio = 16f / 9f,
+                    onClick = onImageClick,
                     modifier = Modifier.clip(RoundedCornerShape(10.dp))
                 )
             }

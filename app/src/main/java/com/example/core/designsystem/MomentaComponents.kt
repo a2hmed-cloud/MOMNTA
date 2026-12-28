@@ -95,7 +95,10 @@ fun EditorialCoverImage(
     coverKey: String,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    aspectRatio: Float = 16f / 9f
+    aspectRatio: Float = 16f / 9f,
+    contentScale: ContentScale = ContentScale.Fit,
+    backdropColor: Color = Color(0xFF0E0E0D),
+    onClick: (() -> Unit)? = null
 ) {
     val fallbackRes = when (coverKey) {
         "gathering" -> R.drawable.img_moment_gathering
@@ -103,6 +106,12 @@ fun EditorialCoverImage(
         "hero" -> R.drawable.img_welcome_hero
         else -> R.drawable.img_moment_studio
     }
+
+    val containerMod = modifier
+        .fillMaxWidth()
+        .aspectRatio(aspectRatio)
+        .background(backdropColor)
+        .let { if (onClick != null) it.clickable(onClick = onClick) else it }
 
     if (coverKey.startsWith(com.example.data.repository.FS_MEDIA_SCHEME)) {
         val loader = LocalFirestoreMediaLoader.current
@@ -114,22 +123,15 @@ fun EditorialCoverImage(
             value = loader?.loadMediaBitmap(coverKey)
         }
         val bmp = bitmapState.value
-        if (bmp != null && !bmp.isRecycled) {
-            Image(
-                bitmap = bmp.asImageBitmap(),
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                modifier = modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspectRatio)
-            )
-        } else {
-            Box(
-                modifier = modifier
-                    .fillMaxWidth()
-                    .aspectRatio(aspectRatio)
-                    .background(WarmElevatedSurface)
-            )
+        Box(contentAlignment = Alignment.Center, modifier = containerMod) {
+            if (bmp != null && !bmp.isRecycled) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = contentDescription,
+                    contentScale = contentScale,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
         return
     }
@@ -144,16 +146,16 @@ fun EditorialCoverImage(
     }
     val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null
 
-    AsyncImage(
-        model = model,
-        contentDescription = contentDescription,
-        placeholder = previewPainter,
-        error = previewPainter,
-        contentScale = ContentScale.Crop,
-        modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(aspectRatio)
-    )
+    Box(contentAlignment = Alignment.Center, modifier = containerMod) {
+        AsyncImage(
+            model = model,
+            contentDescription = contentDescription,
+            placeholder = previewPainter,
+            error = previewPainter,
+            contentScale = contentScale,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
 }
 
 fun momentTypeIcon(type: MomentType): ImageVector = when (type) {
@@ -271,6 +273,7 @@ fun MomentCard(
     onResonate: () -> Unit,
     onRemix: () -> Unit,
     onSave: () -> Unit,
+    onImageClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -289,7 +292,8 @@ fun MomentCard(
                     EditorialCoverImage(
                         coverKey = moment.coverKey,
                         contentDescription = moment.title,
-                        aspectRatio = 16f / 8.5f
+                        aspectRatio = 16f / 9f,
+                        onClick = onImageClick
                     )
                     Box(
                         modifier = Modifier
@@ -660,6 +664,164 @@ fun EditorialErrorBanner(
                         .minimumInteractiveComponentSize()
                         .clickable(onClick = onRetry)
                         .padding(horizontal = 8.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact, structured Moment Card designed specifically for tablet multi-column Pulse/Explore grids.
+ * Dramatically reduces vertical height while keeping full image containment and clear hierarchy.
+ */
+@Composable
+fun TabletMomentCard(
+    moment: Moment,
+    isArabic: Boolean,
+    explanation: String? = null,
+    isResonated: Boolean = false,
+    isSaved: Boolean = false,
+    onOpen: () -> Unit,
+    onResonate: () -> Unit,
+    onRemix: () -> Unit,
+    onSave: () -> Unit,
+    onImageClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = WarmSurface,
+        border = BorderStroke(1.dp, WarmBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onOpen)
+            .testTag("tablet_moment_card_${moment.id}")
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(MutedPurpleDeep.copy(alpha = 0.45f))
+                            .border(1.dp, WarmBorder, CircleShape)
+                    ) {
+                        Text(
+                            text = moment.ownerDisplayName.take(1).uppercase().ifBlank { "M" },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WarmIvory
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = moment.ownerDisplayName.ifBlank { "Member" },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = WarmIvory,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = moment.momentTypeEnum.label(isArabic),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = NeutralAccent,
+                            maxLines = 1
+                        )
+                    }
+                }
+                LifecyclePill(lifecycle = moment.lifecycleEnum, isArabic = isArabic)
+            }
+
+            if (moment.coverKey.isNotBlank()) {
+                EditorialCoverImage(
+                    coverKey = moment.coverKey,
+                    contentDescription = moment.title,
+                    aspectRatio = 16f / 9f,
+                    onClick = onImageClick,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                )
+            }
+
+            if (moment.isRemix && moment.originTitle.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(13.dp))
+                    Text(
+                        text = if (isArabic) "تفرّع من: ${moment.originTitle}" else "Ripple: ${moment.originTitle}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MutedPurple,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Text(
+                text = moment.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = WarmIvory,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = moment.description,
+                style = MaterialTheme.typography.bodySmall,
+                color = WarmSecondaryText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            if (!explanation.isNullOrBlank()) {
+                Text(
+                    text = explanation,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = NeutralAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            HorizontalDivider(color = WarmBorder)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                MomentActionButton(
+                    icon = if (isResonated) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder,
+                    label = if (isArabic) "لامستني" else "Resonate",
+                    active = isResonated,
+                    activeTint = MutedPurple,
+                    onClick = onResonate,
+                    testTag = "tablet_resonate_${moment.id}"
+                )
+                MomentActionButton(
+                    icon = Icons.Rounded.Hub,
+                    label = if (isArabic) "تفرّع" else "Ripple",
+                    active = false,
+                    activeTint = MutedPurple,
+                    onClick = onRemix,
+                    testTag = "tablet_ripple_${moment.id}"
+                )
+                MomentActionButton(
+                    icon = if (isSaved) Icons.Rounded.Bookmark else Icons.Outlined.BookmarkBorder,
+                    label = if (isArabic) "حفظ" else "Save",
+                    active = isSaved,
+                    activeTint = NeutralAccent,
+                    onClick = onSave,
+                    testTag = "tablet_save_${moment.id}"
                 )
             }
         }

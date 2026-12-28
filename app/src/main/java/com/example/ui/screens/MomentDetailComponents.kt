@@ -255,22 +255,53 @@ fun EditContributionDialog(
 fun RippleBranchesSection(
     branches: List<Moment>,
     isArabic: Boolean,
-    onOpenBranch: (String) -> Unit
+    onOpenBranch: (String) -> Unit,
+    onOpenThread: (() -> Unit)? = null,
+    onOpenMindMap: (() -> Unit)? = null
 ) {
-    if (branches.isEmpty()) return
+    if (branches.isEmpty() && onOpenThread == null && onOpenMindMap == null) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         HorizontalDivider(color = WarmBorder)
         Spacer(Modifier.height(2.dp))
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(18.dp))
-            Text(
-                text = if (isArabic) "الآثار المتتابعة (${branches.size})" else "Ripple Branches (${branches.size})",
-                style = MaterialTheme.typography.titleLarge,
-                color = WarmIvory
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (isArabic) "الآثار المتتابعة (${branches.size})" else "Ripple Branches (${branches.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = WarmIvory
+                )
+            }
+        }
+        if (onOpenThread != null || onOpenMindMap != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onOpenThread != null) {
+                    EditorialChip(
+                        label = if (isArabic) "عرض التسلسل" else "Thread",
+                        selected = true,
+                        icon = Icons.Rounded.Hub,
+                        accentColor = MutedPurple,
+                        onClick = onOpenThread,
+                        modifier = Modifier.testTag("open_ripple_thread_btn")
+                    )
+                }
+                if (onOpenMindMap != null) {
+                    EditorialChip(
+                        label = if (isArabic) "خريطة التفرّع" else "Mind Map",
+                        selected = false,
+                        accentColor = NeutralAccent,
+                        onClick = onOpenMindMap,
+                        modifier = Modifier.testTag("open_ripple_map_btn")
+                    )
+                }
+            }
         }
         branches.forEach { branch ->
             Surface(

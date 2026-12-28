@@ -23,10 +23,12 @@ import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import com.example.core.common.sanitizeFirestoreId
 
 class MomentRepository(private val db: FirebaseFirestore) {
     private val auth = Firebase.auth
@@ -180,6 +182,75 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    /**
+     * Incrementally observes the full accessible Ripple lineage for [rootMomentId].
+     * Combines modern `rootMomentId`-indexed descendants with legacy direct `originMomentId`
+     * branches so pre-existing Ripples remain connected without requiring manual migration.
+     */
+    fun observeRippleLineage(rootMomentId: String, pageSize: Long = 40L): Flow<List<Moment>> = flow {
+        if (rootMomentId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val uid = requireUserId()
+        val path = "moments"
+        val boundedLimit = pageSize.coerceIn(10L, 200L)
+
+        val byRootFlow = db.collection("moments")
+            .whereEqualTo("rootMomentId", rootMomentId)
+            .whereEqualTo("visibility", MomentVisibility.PUBLIC.name)
+            .limit(boundedLimit)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                if (error.isPureCancellation()) throw error
+                if (auth.currentUser?.uid == uid) {
+                    handleFirestoreError(error, OperationType.LIST, path)
+                }
+                emit(emptyList())
+            }
+
+        val byOriginLegacyFlow = db.collection("moments")
+            .whereEqualTo("originMomentId", rootMomentId)
+            .whereEqualTo("visibility", MomentVisibility.PUBLIC.name)
+            .limit(boundedLimit)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                if (error.isPureCancellation()) throw error
+                emit(emptyList())
+            }
+
+        val ownRipplesFlow = db.collection("moments")
+            .whereEqualTo("ownerId", uid)
+            .limit(40L)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter { it.rootMomentId == rootMomentId || it.originMomentId == rootMomentId }
+            }
+            .catch { error ->
+                if (error.isPureCancellation()) throw error
+                emit(emptyList())
+            }
+
+        emitAll(
+            combine(byRootFlow, byOriginLegacyFlow, ownRipplesFlow) { rooted, legacy, mine ->
+                val merged = LinkedHashMap<String, Moment>()
+                (rooted + legacy + mine).forEach { m ->
+                    if (m.id.isNotBlank() && m.id != rootMomentId) {
+                        merged[m.id] = m
+                    }
+                }
+                merged.values.sortedBy { it.createdAt?.toDate()?.time ?: 0L }
+            }
+        )
+    }
+
     fun observeIsResonated(momentId: String, userId: String): Flow<Boolean> = flow {
         if (momentId.isBlank() || userId.isBlank()) {
             emit(false)
@@ -269,6 +340,7 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 "originMomentId" to originMoment?.id?.take(128),
                 "originTitle" to originMoment?.title?.take(120),
                 "originOwnerId" to originMoment?.ownerId?.take(128),
+                "rootMomentId" to originMoment?.effectiveRootMomentId?.take(128),
                 "rippleGeneration" to generation,
                 "participantUids" to listOf(uid),
                 "invitedUids" to emptyList<String>(),
@@ -295,17 +367,60 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
-            // Update origin Moment remix counter if this is a Ripple
-            if (originMoment != null && originMoment.id.isNotBlank() && originMoment.lifecycleEnum != MomentLifecycle.ARCHIVED) {
-                try {
-                    db.collection("moments").document(originMoment.id).update(
-                        mapOf(
-                            "remixCount" to FieldValue.increment(1L),
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
-                } catch (_: Exception) {
-                    // Do not fail newly created Ripple if origin counter update is race-blocked
+            // Update origin Moment remix counter & dispatch calm attributed Ripple notifications
+            if (originMoment != null && originMoment.id.isNotBlank()) {
+                if (originMoment.lifecycleEnum != MomentLifecycle.ARCHIVED) {
+                    try {
+                        db.collection("moments").document(originMoment.id).update(
+                            mapOf(
+                                "remixCount" to FieldValue.increment(1L),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    } catch (_: Exception) {
+                        // Do not fail newly created Ripple if origin counter update is race-blocked
+                    }
+                }
+                val safeActor = ownerDisplayName.trim().take(60).ifBlank { "Member" }
+                val rootId = originMoment.effectiveRootMomentId
+                if (originMoment.ownerId.isNotBlank() && originMoment.ownerId != uid) {
+                    sendQuietNotification(
+                        recipientId = originMoment.ownerId,
+                        actorId = uid,
+                        actorName = safeActor,
+                        kind = "REMIXED",
+                        category = "RIPPLE_ACTIVITY",
+                        title = "$safeActor created a Ripple",
+                        body = "Branched from \"${originMoment.title.take(50)}\": ${cleanTitle.take(60)}",
+                        targetId = docRef.id,
+                        groupKey = "RIPPLE_${originMoment.id}",
+                        dedupKey = "ripple_${originMoment.id}_${docRef.id}",
+                        descendantActivity = false
+                    )
+                }
+                // Notify root owner distinctly when a descendant Ripple branches deeper in the tree
+                if (rootId.isNotBlank() && rootId != originMoment.id) {
+                    try {
+                        val rootSnap = db.collection("moments").document(rootId).get().await()
+                        val rootOwnerId = rootSnap.getString("ownerId").orEmpty()
+                        val rootTitle = rootSnap.getString("title").orEmpty()
+                        if (rootOwnerId.isNotBlank() && rootOwnerId != uid && rootOwnerId != originMoment.ownerId) {
+                            sendQuietNotification(
+                                recipientId = rootOwnerId,
+                                actorId = uid,
+                                actorName = safeActor,
+                                kind = "REMIXED",
+                                category = "RIPPLE_ACTIVITY",
+                                title = "Descendant Ripple in your lineage",
+                                body = "$safeActor branched from a Ripple of \"${rootTitle.take(50)}\".",
+                                targetId = docRef.id,
+                                groupKey = "RIPPLE_TREE_$rootId",
+                                dedupKey = "ripple_desc_${rootId}_${docRef.id}",
+                                descendantActivity = true
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
                 }
             }
 
@@ -381,6 +496,21 @@ class MomentRepository(private val db: FirebaseFirestore) {
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                }
+                if (moment.ownerId.isNotBlank() && moment.ownerId != uid) {
+                    sendQuietNotification(
+                        recipientId = moment.ownerId,
+                        actorId = uid,
+                        actorName = auth.currentUser?.displayName?.take(60) ?: "Someone",
+                        kind = "RESONATED",
+                        category = "MY_MOMENTS",
+                        title = "Resonance on your Moment",
+                        body = "Your Moment \"${moment.title.take(60)}\" resonated with someone.",
+                        targetId = moment.id,
+                        groupKey = "RESONATE_${moment.id}",
+                        dedupKey = "resonate_${moment.id}_${uid}",
+                        descendantActivity = false
+                    )
                 }
                 Result.success(true)
             }
@@ -502,6 +632,18 @@ class MomentRepository(private val db: FirebaseFirestore) {
             db.collection("moments").document(moment.id)
                 .collection("contributions").document(contribution.id)
                 .delete().await()
+
+            // Best-effort cleanup of orphaned Spark-free Firestore media document
+            parseFirestoreMediaUri(contribution.imageUri)?.let { mediaRef ->
+                if (mediaRef.momentId == moment.id) {
+                    try {
+                        db.collection("moments").document(mediaRef.momentId)
+                            .collection("media").document(mediaRef.mediaId)
+                            .delete().await()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
 
             if (moment.lifecycleEnum in listOf(MomentLifecycle.CREATED, MomentLifecycle.ACTIVE, MomentLifecycle.EVOLVING) &&
                 moment.contributionCount > 0L
@@ -645,6 +787,23 @@ class MomentRepository(private val db: FirebaseFirestore) {
                     )
                 ).await()
             } catch (_: Exception) {
+            }
+
+            if (moment.ownerId.isNotBlank() && moment.ownerId != uid) {
+                val hourBucket = System.currentTimeMillis() / (60L * 60L * 1000L)
+                sendQuietNotification(
+                    recipientId = moment.ownerId,
+                    actorId = uid,
+                    actorName = authorName.trim().take(60).ifBlank { "Member" },
+                    kind = "CONTRIBUTED",
+                    category = "CONTRIBUTIONS",
+                    title = "${authorName.trim().take(40).ifBlank { "Someone" }} contributed",
+                    body = "New ${contentType.labelEn.lowercase()} in \"${moment.title.take(55)}\".",
+                    targetId = moment.id,
+                    groupKey = "CONTRIB_${moment.id}",
+                    dedupKey = "contrib_${moment.id}_${uid}_${hourBucket}",
+                    descendantActivity = false
+                )
             }
 
             Result.success(Unit)
@@ -798,6 +957,49 @@ class MomentRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun sendQuietNotification(
+        recipientId: String,
+        actorId: String,
+        actorName: String,
+        kind: String,
+        category: String,
+        title: String,
+        body: String,
+        targetId: String,
+        groupKey: String,
+        dedupKey: String,
+        descendantActivity: Boolean,
+        reason: String = ""
+    ) {
+        try {
+            val safeId = sanitizeFirestoreId(dedupKey).ifBlank {
+                db.collection("users").document(recipientId).collection("notifications").document().id
+            }
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to recipientId,
+                "actorId" to actorId,
+                "actorName" to actorName.take(60),
+                "kind" to kind,
+                "category" to category,
+                "title" to title.take(120),
+                "body" to body.take(280),
+                "targetId" to targetId.take(128),
+                "groupKey" to groupKey.take(128),
+                "dedupKey" to dedupKey.take(128),
+                "descendantActivity" to descendantActivity,
+                "reason" to reason.take(200).ifBlank { null },
+                "read" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            db.collection("users").document(recipientId)
+                .collection("notifications").document(safeId)
+                .set(payload)
+                .await()
+        } catch (_: Exception) {
+            // Notifications are best-effort and must never fail core Moment actions or leak block state
         }
     }
 }

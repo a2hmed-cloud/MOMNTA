@@ -9,6 +9,7 @@ import {
   canViewMoment,
   canonicalEdgeId,
   chunkArray,
+  evaluateNotificationDeliveryPolicy,
   isAllowedMomentMediaPath,
   isValidId,
   partitionArchiveContributions,
@@ -397,13 +398,21 @@ export const onNotificationCreated = onDocumentCreated(
     const notif = event.data?.data();
     if (!notif || !isValidId(userId)) return;
 
-    const privSnap = await db
-      .collection("users")
-      .doc(userId)
-      .collection("private")
-      .doc("info")
-      .get();
+    const [privSnap, prefsSnap] = await Promise.all([
+      db.collection("users").doc(userId).collection("private").doc("info").get(),
+      db.collection("users").doc(userId).collection("private").doc("notificationPrefs").get(),
+    ]);
     if (privSnap.exists && privSnap.data()?.notificationsEnabled === false) {
+      return;
+    }
+
+    const policy = evaluateNotificationDeliveryPolicy({
+      kind: notif.kind,
+      category: notif.category,
+      nowUtcHour: new Date().getUTCHours(),
+      prefs: prefsSnap.exists ? prefsSnap.data() : null,
+    });
+    if (!policy.shouldSendPush) {
       return;
     }
 
@@ -419,6 +428,9 @@ export const onNotificationCreated = onDocumentCreated(
     let isPublicTarget = false;
     if (notif.kind === "CONNECTION_REQUEST") {
       isPublicTarget = true;
+    } else if (notif.kind === "MESSAGE") {
+      // Never leak message bodies in lockscreen push payloads
+      isPublicTarget = false;
     } else if (isValidId(targetId)) {
       const mSnap = await db.collection("moments").doc(targetId).get();
       isPublicTarget = mSnap.exists && mSnap.data()?.visibility === "PUBLIC";
@@ -429,13 +441,17 @@ export const onNotificationCreated = onDocumentCreated(
       .filter((t) => t.length > 0);
     if (tokens.length === 0) return;
 
-    const payload = buildSafeNotificationPayload({
+    const basePayload = buildSafeNotificationPayload({
       kind: notif.kind,
       title: notif.title,
       body: notif.body,
       targetId,
       isPublicTarget,
     });
+    const payload = {
+      ...basePayload,
+      groupKey: typeof notif.groupKey === "string" ? notif.groupKey.slice(0, 128) : "",
+    };
 
     const response = await getMessaging().sendEachForMulticast({
       tokens,

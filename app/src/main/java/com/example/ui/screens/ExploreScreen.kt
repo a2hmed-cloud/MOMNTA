@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -26,7 +29,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -35,9 +41,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
+import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
+import com.example.core.designsystem.MomentImageViewerData
+import com.example.core.designsystem.MomentImageViewerDialog
 import com.example.core.designsystem.MutedPurple
 import com.example.core.designsystem.NeutralAccent
+import com.example.core.designsystem.TabletMomentCard
 import com.example.core.designsystem.WarmBlack
 import com.example.core.designsystem.WarmBorder
 import com.example.core.designsystem.WarmElevatedSurface
@@ -63,7 +74,10 @@ fun ExploreScreen(
     onRemix: (Moment) -> Unit,
     onSave: (Moment) -> Unit
 ) {
+    val windowClass = LocalMomentaWindowClass.current
+    val isTablet = windowClass != MomentaWindowClass.COMPACT
     val savedIds = savedMoments.map { it.momentId }.toSet()
+    var viewerData by remember { mutableStateOf<MomentImageViewerData?>(null) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -74,7 +88,7 @@ fun ExploreScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
+                .widthIn(max = if (windowClass == MomentaWindowClass.EXPANDED) 1280.dp else if (isTablet) 920.dp else 640.dp)
         ) {
             Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
                 Text(
@@ -165,6 +179,40 @@ fun ExploreScreen(
                             title = if (isArabic) "لا توجد لحظات مطابقة" else "No matching Moments",
                             subtitle = if (isArabic) "جرّب كلمة بحث مختلفة أو أزل عامل التصفية." else "Try another keyword or clear the type filter."
                         )
+                    } else if (isTablet) {
+                        val gridCells = if (windowClass == MomentaWindowClass.EXPANDED) {
+                            GridCells.Adaptive(minSize = 320.dp)
+                        } else {
+                            GridCells.Fixed(2)
+                        }
+                        LazyVerticalGrid(
+                            columns = gridCells,
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize().testTag("explore_tablet_grid")
+                        ) {
+                            gridItems(filtered, key = { it.id }) { moment ->
+                                TabletMomentCard(
+                                    moment = moment,
+                                    isArabic = isArabic,
+                                    isSaved = moment.id in savedIds,
+                                    onOpen = { onOpenMoment(moment.id) },
+                                    onResonate = { onResonate(moment) },
+                                    onRemix = { onRemix(moment) },
+                                    onSave = { onSave(moment) },
+                                    onImageClick = {
+                                        viewerData = MomentImageViewerData(
+                                            imageKey = moment.coverKey,
+                                            title = moment.title,
+                                            subtitle = moment.ownerDisplayName + if (moment.purpose.isNotBlank()) " · ${moment.purpose}" else "",
+                                            badge = moment.momentTypeEnum.label(isArabic),
+                                            openMomentId = moment.id
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
@@ -178,7 +226,16 @@ fun ExploreScreen(
                                     onOpen = { onOpenMoment(moment.id) },
                                     onResonate = { onResonate(moment) },
                                     onRemix = { onRemix(moment) },
-                                    onSave = { onSave(moment) }
+                                    onSave = { onSave(moment) },
+                                    onImageClick = {
+                                        viewerData = MomentImageViewerData(
+                                            imageKey = moment.coverKey,
+                                            title = moment.title,
+                                            subtitle = moment.ownerDisplayName + if (moment.purpose.isNotBlank()) " · ${moment.purpose}" else "",
+                                            badge = moment.momentTypeEnum.label(isArabic),
+                                            openMomentId = moment.id
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -186,5 +243,14 @@ fun ExploreScreen(
                 }
             }
         }
+    }
+
+    viewerData?.let { data ->
+        MomentImageViewerDialog(
+            data = data,
+            isArabic = isArabic,
+            onDismiss = { viewerData = null },
+            onOpenMoment = onOpenMoment
+        )
     }
 }

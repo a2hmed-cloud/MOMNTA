@@ -10,6 +10,7 @@ import com.example.core.firebase.isPureCancellation
 import com.example.core.firebase.unwrapFirestoreError
 import com.example.data.repository.MomentaContainer
 import com.example.data.repository.MomentSuggestion
+import com.example.data.repository.SocialRepository
 import com.example.domain.model.AppNotification
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ConnectionEdge
@@ -22,6 +23,10 @@ import com.example.domain.model.PulseChannel
 import com.example.domain.model.SavedMoment
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
+import com.example.domain.notifications.InterestSignalRecord
+import com.example.domain.notifications.InterestSignalType
+import com.example.domain.notifications.NotificationCategory
+import com.example.domain.notifications.NotificationPreferences
 import com.example.domain.ranking.PulseRankingEngine
 import com.example.domain.ranking.RankedMoment
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -104,6 +109,35 @@ class MomentaViewModel(
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val notificationPrefs: StateFlow<NotificationPreferences> = container.profileRepository
+        .observeNotificationPrefs(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(NotificationPreferences(userId = currentUserId))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), NotificationPreferences(userId = currentUserId))
+
+    val interestSignals: StateFlow<List<InterestSignalRecord>> = container.profileRepository
+        .observeInterestSignals(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    /** Filters in-app notifications based on the user's per-category in-app preference toggle. */
+    val visibleNotifications: StateFlow<List<AppNotification>> = combine(
+        notifications,
+        notificationPrefs
+    ) { items, prefs ->
+        items.filter { n ->
+            val cat = NotificationCategory.safeFrom(
+                n.category.ifBlank { NotificationCategory.fromNotificationKind(n.kind).name }
+            )
+            prefs.forCategory(cat).inAppEnabled
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val directoryProfiles: StateFlow<List<UserProfile>> = container.profileRepository
         .observeDirectoryProfiles()
@@ -296,6 +330,9 @@ class MomentaViewModel(
         val isCurrentlySaved = savedMoments.value.any { it.momentId == moment.id }
         viewModelScope.launch {
             container.momentRepository.toggleSaveMoment(moment, isCurrentlySaved)
+                .onSuccess { saved ->
+                    if (saved) recordMomentSignal(moment, InterestSignalType.SAVE)
+                }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not update saved Moments." }
         }
     }
@@ -304,9 +341,37 @@ class MomentaViewModel(
         viewModelScope.launch {
             container.momentRepository.toggleResonanceAuto(moment)
                 .onSuccess { resonated ->
+                    if (resonated) recordMomentSignal(moment, InterestSignalType.RESONATE)
                     _feedbackMessage.value = if (resonated) "Resonated" else "Resonance removed"
                 }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not resonate right now." }
+        }
+    }
+
+    fun recordMomentSignal(moment: Moment, signalType: InterestSignalType) {
+        viewModelScope.launch {
+            val primaryTopic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
+            container.profileRepository.recordInterestSignal(primaryTopic, signalType)
+        }
+    }
+
+    fun saveNotificationPrefs(prefs: NotificationPreferences, isArabic: Boolean) {
+        viewModelScope.launch {
+            container.profileRepository.saveNotificationPrefs(prefs)
+                .onSuccess {
+                    _feedbackMessage.value = if (isArabic) "تم حفظ تفضيلات الإشعارات" else "Notification preferences saved"
+                }
+                .onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Could not save notification preferences."
+                }
+        }
+    }
+
+    fun markAllNotificationsRead() {
+        val unreadIds = visibleNotifications.value.filter { !it.read }.map { it.id }
+        if (unreadIds.isEmpty()) return
+        viewModelScope.launch {
+            container.profileRepository.markAllNotificationsRead(unreadIds)
         }
     }
 
@@ -367,11 +432,39 @@ class MomentaViewModel(
         }
     }
 
+    fun createGroupConversation(
+        title: String,
+        members: List<Pair<String, String>>,
+        onReady: (String) -> Unit
+    ) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.createGroupConversation(myName, title, members)
+                .onSuccess { convId -> onReady(convId) }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not create group." }
+        }
+    }
+
     fun sendMessage(conversation: Conversation, body: String) {
         val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
         viewModelScope.launch {
             container.socialRepository.sendMessage(conversation, myName, body)
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Message failed to send." }
+        }
+    }
+
+    fun shareMomentInConversation(conversation: Conversation, moment: Moment, note: String = "") {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.sendSharedMoment(conversation, myName, moment, note)
+                .onSuccess { _feedbackMessage.value = "Shared in ${SocialRepository.resolveConversationTitle(conversation, currentUserId)}" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not share Moment." }
+        }
+    }
+
+    fun markMessagesRead(conversationId: String, messages: List<com.example.domain.model.ChatMessage>) {
+        viewModelScope.launch {
+            container.socialRepository.markMessagesRead(conversationId, messages)
         }
     }
 

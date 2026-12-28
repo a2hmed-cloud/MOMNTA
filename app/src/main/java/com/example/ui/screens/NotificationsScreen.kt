@@ -10,40 +10,73 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.Hub
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.core.common.formatRelativeMomentTime
+import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.MutedPurple
 import com.example.core.designsystem.NeutralAccent
 import com.example.core.designsystem.WarmBlack
 import com.example.core.designsystem.WarmBorder
+import com.example.core.designsystem.WarmElevatedSurface
 import com.example.core.designsystem.WarmIvory
 import com.example.core.designsystem.WarmSecondaryText
 import com.example.core.designsystem.WarmSurface
 import com.example.domain.model.AppNotification
+import com.example.domain.notifications.NotificationCategory
+import com.example.domain.notifications.NotificationIntelligenceEngine
 
 @Composable
 fun NotificationsScreen(
     isArabic: Boolean,
     notifications: List<AppNotification>,
+    groupingEnabled: Boolean = true,
     onBack: () -> Unit,
+    onOpenPreferences: () -> Unit = {},
+    onMarkAllRead: () -> Unit = {},
     onOpenNotification: (AppNotification) -> Unit
 ) {
+    var selectedCategory by remember { mutableStateOf<NotificationCategory?>(null) }
+
+    val filtered = remember(notifications, selectedCategory) {
+        if (selectedCategory == null) notifications
+        else notifications.filter { n ->
+            val cat = NotificationCategory.safeFrom(
+                n.category.ifBlank { NotificationCategory.fromNotificationKind(n.kind).name }
+            )
+            cat == selectedCategory
+        }
+    }
+
+    val groups = remember(filtered, groupingEnabled) {
+        NotificationIntelligenceEngine.groupNotifications(filtered, groupingEnabled)
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
@@ -53,52 +86,116 @@ fun NotificationsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
+                .widthIn(max = 680.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 10.dp)
             ) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back", tint = WarmIvory)
+                    }
+                    Text(
+                        text = if (isArabic) "الإشعارات" else "Notifications",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = WarmIvory
+                    )
                 }
-                Text(
-                    text = if (isArabic) "الإشعارات" else "Notifications",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = WarmIvory
-                )
+                Row {
+                    if (notifications.any { !it.read }) {
+                        IconButton(
+                            onClick = onMarkAllRead,
+                            modifier = Modifier.testTag("notif_mark_all_read_btn")
+                        ) {
+                            Icon(Icons.Outlined.DoneAll, contentDescription = "Mark all read", tint = NeutralAccent)
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenPreferences,
+                        modifier = Modifier.testTag("notif_open_prefs_btn")
+                    ) {
+                        Icon(Icons.Outlined.Tune, contentDescription = "Notification preferences", tint = WarmIvory)
+                    }
+                }
             }
-            if (notifications.isEmpty()) {
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    EditorialChip(
+                        label = if (isArabic) "الكل" else "All",
+                        selected = selectedCategory == null,
+                        accentColor = MutedPurple,
+                        onClick = { selectedCategory = null }
+                    )
+                }
+                items(NotificationCategory.entries) { cat ->
+                    EditorialChip(
+                        label = cat.label(isArabic),
+                        selected = selectedCategory == cat,
+                        accentColor = MutedPurple,
+                        onClick = { selectedCategory = if (selectedCategory == cat) null else cat }
+                    )
+                }
+            }
+
+            if (groups.isEmpty()) {
                 EditorialEmptyState(
                     icon = Icons.Outlined.NotificationsNone,
                     title = if (isArabic) "هدوء تام" else "All quiet",
-                    subtitle = if (isArabic) "ستصلك هنا طلبات موافقة الأرشيف والتجاوبات وطلبات الروابط." else "Archive consent requests, ripples, and connection notes appear here."
+                    subtitle = if (isArabic) {
+                        "ستصلك هنا تحديثات لحظاتك والمساهمات والتفرّعات وطلبات موافقة الأرشيف."
+                    } else {
+                        "Archive consent requests, contributions, Ripples, and messages appear quietly here."
+                    }
                 )
             } else {
                 LazyColumn(
                     contentPadding = PaddingValues(20.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(notifications, key = { it.id }) { n ->
+                    items(groups, key = { it.groupKey }) { group ->
+                        val n = group.representative
+                        val isUnread = group.unreadCount > 0
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = WarmSurface,
-                            border = BorderStroke(1.dp, if (!n.read) MutedPurple.copy(alpha = 0.55f) else WarmBorder),
+                            border = BorderStroke(1.dp, if (isUnread) MutedPurple.copy(alpha = 0.55f) else WarmBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable { onOpenNotification(n) }
                         ) {
                             Column(
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
                                 modifier = Modifier.padding(14.dp)
                             ) {
                                 Row(
                                     horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text(n.title, style = MaterialTheme.typography.titleSmall, color = WarmIvory)
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (n.descendantActivity) {
+                                            Icon(Icons.Rounded.Hub, contentDescription = null, tint = MutedPurple, modifier = Modifier.size(14.dp))
+                                        }
+                                        Text(
+                                            text = if (group.items.size > 1) {
+                                                "${n.title} (+${group.items.size - 1})"
+                                            } else n.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = WarmIvory
+                                        )
+                                    }
                                     Text(
                                         text = formatRelativeMomentTime(n.createdAt?.toDate()?.time ?: 0L, isArabic),
                                         style = MaterialTheme.typography.labelSmall,
@@ -107,6 +204,25 @@ fun NotificationsScreen(
                                 }
                                 if (n.body.isNotBlank()) {
                                     Text(n.body, style = MaterialTheme.typography.bodySmall, color = WarmSecondaryText)
+                                }
+                                if (n.descendantActivity || n.reason.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = WarmElevatedSurface
+                                    ) {
+                                        Text(
+                                            text = if (n.reason.isNotBlank()) {
+                                                n.reason
+                                            } else if (isArabic) {
+                                                "نشاط فرع لاحق مرتبط بلحظتك الأصلية"
+                                            } else {
+                                                "Descendant branch activity in your Moment lineage"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = NeutralAccent,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

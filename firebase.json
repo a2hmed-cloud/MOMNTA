@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "storage": {

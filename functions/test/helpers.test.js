@@ -127,4 +127,45 @@ describe("MOMENTA Cloud Functions helpers", async () => {
     assert.deepEqual(result.approvedIds, ["c1", "c5"]);
     assert.equal(result.excludedCount, 3);
   });
+
+  it("enforces calm notification delivery policy (quiet hours, toggles, digest, caps)", () => {
+    const basePrefs = {
+      quietHoursEnabled: true,
+      quietStartHour: 22,
+      quietEndHour: 7,
+      maxDailyInterestPushes: 0,
+      rippleActivity: { pushEnabled: false, inAppEnabled: true, frequency: "GROUPED", priority: "NORMAL" },
+      contributions: { pushEnabled: true, inAppEnabled: true, frequency: "DIGEST", priority: "NORMAL" },
+      interestDiscovery: { pushEnabled: true, inAppEnabled: true, frequency: "INSTANT", priority: "LOW" },
+      myMoments: { pushEnabled: true, inAppEnabled: true, frequency: "INSTANT", priority: "NORMAL" },
+      system: { pushEnabled: true, inAppEnabled: true, frequency: "INSTANT", priority: "HIGH" },
+    };
+
+    assert.equal(helpers.isHourInQuietWindow(23, 22, 7), true);
+    assert.equal(helpers.isHourInQuietWindow(3, 22, 7), true);
+    assert.equal(helpers.isHourInQuietWindow(14, 22, 7), false);
+
+    assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({ kind: "REMIXED", nowUtcHour: 14, prefs: basePrefs }),
+      { shouldSendPush: false, reason: "CATEGORY_PUSH_DISABLED" }
+    );
+    assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({ kind: "CONTRIBUTED", nowUtcHour: 14, prefs: basePrefs }),
+      { shouldSendPush: false, reason: "DEFERRED_TO_DIGEST" }
+    );
+    assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({ kind: "RESONATED", category: "INTEREST_DISCOVERY", nowUtcHour: 14, prefs: basePrefs }),
+      { shouldSendPush: false, reason: "DAILY_INTEREST_CAP_ZERO" }
+    );
+    assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({ kind: "RESONATED", nowUtcHour: 23, prefs: basePrefs }),
+      { shouldSendPush: false, reason: "QUIET_HOURS" }
+    );
+    // Consent requests remain exempt from quiet hours so contributors don't miss archive deadlines
+    assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({ kind: "ARCHIVE_CONSENT", nowUtcHour: 23, prefs: basePrefs }),
+      { shouldSendPush: true, reason: "ALLOW" }
+    );
+  });
 });
+

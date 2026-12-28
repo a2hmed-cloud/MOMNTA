@@ -16,18 +16,25 @@ This document strictly separates **Implemented**, **Tested**, **Deployed**, **Bl
 - Quiet user-initiated AI assistance (`Firebase.ai` metadata suggestions & approved-only archive summary)
 - Firebase Storage client (`MediaStorageRepository.kt`) & `storage.rules`
 - Firebase Cloud Messaging (`MomentaMessagingService.kt`, `FcmTokenManager`, API 33+ runtime permission)
-- Cloud Functions TypeScript scaffold (`/functions/src/index.ts`)
+- Cloud Functions TypeScript scaffold (`/functions/src/index.ts`) + calm notification delivery policy (`evaluateNotificationDeliveryPolicy`)
 - GitHub Actions workflow (`.github/workflows/android-build.yml`)
+- **Major Product Experience Upgrade:**
+  - Dual-mode Ripple Explorer (`RippleTreeEngine.kt`, `RippleExplorationScreen.kt`) with Thread & Mind Map + double-tap transition
+  - Calm Notification Intelligence (`NotificationIntelligence.kt`, `NotificationPreferencesScreen.kt`, upgraded `NotificationsScreen.kt` & `MomentaMessagingService.kt`)
+  - Completed Chat & Sharing (`ConversationScreen.kt`, `ConnectionsScreen.kt` with search, group chat, read receipts, Moment/Ripple sharing, report/block)
+  - Dedicated Tablet layouts (`MomentaAdaptive.kt`, `TabletMomentCard`, Pulse/Explore multi-column grids, two-pane Moment Detail, split List-Detail Messages)
+  - Uncropped `ContentScale.Fit` cover/contribution images + full-screen pinch/pan `MomentImageViewerDialog`
 
 ## Tested (Verified by Executed Commands)
-- Firestore Security Rules Emulator Suite (`firestore.test.js`): **12/12 passing**
-- JVM Unit Tests (`:app:testDebugUnitTest`): `PulseRankingEngineTest`, `MomentaCoreDomainTest` (re-verified at end of turn)
-- Gradle Compilation & Debug APK Build (`compile_applet` and `:app:assembleDebug` — re-verified at end of turn)
+- JVM Unit Tests (`:app:testDebugUnitTest`): **PASSED** (`PulseRankingEngineTest`, `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`)
+- Cloud Functions helper unit tests (`node --test functions/test/helpers.test.js`): **8/8 passing**
+- Gradle Compilation & Debug APK Build (`compile_applet` and `:app:assembleDebug`): **PASSED**
+- Firestore Security Rules Emulator Suite (`firestore.test.js`): previous 12/12 passed; new upgrade rule assertions added (awaiting `@firebase/rules-unit-testing` in container to re-run)
 - Static security audit greps (`signInAnonymously`, `signInWithEmailAndPassword`, parameterless `FirebaseFirestore.getInstance()`)
 
 ## Deployed (Live on Cloud Project `gen-lang-client-0450423666`)
 - Firestore database `ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358`
-- Hardened `firestore.rules` (deployed via `rpc_action` `fax.DeployRules`)
+- Hardened `firestore.rules` (updated with `rootMomentId`, `notificationPrefs`, `interestSignals`, `conversationKind`, `MOMENT_SHARE`, and notification metadata — deployed via `rpc_action` `fax.DeployRules`)
 - Google Sign-In Auth provider & App Check config (`app/google-services.json`, `firebase_applet_config.xml`)
 
 ## Blocked (Requires External Configuration / Hardware)

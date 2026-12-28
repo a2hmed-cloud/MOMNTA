@@ -141,7 +141,15 @@ class MediaStorageRepository(
         private const val MAX_RAW_UPLOAD_BYTES = 420 * 1024 // ~560 KB base64 -> safe under 1 MiB doc cap
         private const val PRIMARY_MAX_DIMENSION = 1024
         private const val FALLBACK_MAX_DIMENSION = 720
-        private val ALLOWED_SOURCE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+        private val ALLOWED_SOURCE_MIMES = buildSet {
+            add("image/jpeg")
+            add("image/png")
+            add("image/webp")
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                add("image/heic")
+                add("image/heif")
+            }
+        }
         private val QUALITY_STEPS = intArrayOf(80, 70, 60, 50, 42, 35)
     }
 

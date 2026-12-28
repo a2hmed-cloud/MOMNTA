@@ -68,6 +68,7 @@ fun SettingsScreen(
     onLanguageChange: (AppLanguage) -> Unit,
     onSaveProfile: (String, String, String, AppLanguage, List<String>) -> Unit,
     onSavePrivacy: (String, String, Boolean) -> Unit,
+    onOpenNotificationPrefs: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     var displayName by remember(profile?.displayName) { mutableStateOf(profile?.displayName.orEmpty()) }
@@ -244,6 +245,12 @@ fun SettingsScreen(
                     EditorialSecondaryButton(
                         text = if (isArabic) "حفظ تفضيلات الخصوصية" else "Save Privacy Preferences",
                         onClick = { onSavePrivacy(activityVis, defaultConsent, notifEnabled) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    EditorialSecondaryButton(
+                        text = if (isArabic) "تخصيص الإشعارات وساعات الهدوء" else "Notification Preferences & Quiet Hours",
+                        onClick = onOpenNotificationPrefs,
+                        testTag = "settings_notif_prefs_btn",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

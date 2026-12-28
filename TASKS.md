@@ -49,13 +49,22 @@ Statuses distinguish **Done & Verified**, **Implemented (External Deploy/Test Pe
 ## Phase 6 — Production Readiness & Smart Link Gateway
 - [x] Expanded Firestore Rules emulator suite (`12/12` passing)
 - [x] Storage Rules emulator suite (`6/6` passing via `firebase emulators:exec --only storage`)
-- [x] Cloud Functions helper unit tests (`7/7` passing via `node --test functions/test/helpers.test.js`)
-- [x] JVM unit tests (`PulseRankingEngineTest`, expanded `MomentaCoreDomainTest`)
+- [x] Cloud Functions helper unit tests (`8/8` passing via `node --test functions/test/helpers.test.js`)
+- [x] JVM unit tests (`PulseRankingEngineTest`, expanded `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`)
 - [x] Fail-closed permanent signing + safe monotonic `versionCode` in `.github/workflows/android-build.yml`
 - [x] Smart Link Gateway (`/web/`, Next.js 15.5.31) with `assetlinks.json`, SSR privacy-safe previews, `/api/apk/latest`, lockfile, and `5/5` helper tests
 - [x] Root `README.md`, `docs/SIGNING_AND_UPDATES.md`, `web/README.md`, and updated audit/security/Firebase docs
 - [ ] Push branch/changes to `https://github.com/a2hmed-cloud/MOMNTA` & confirm `DEBUG_KEYSTORE_BASE64` secret
-- [ ] Deploy tightened `storage.rules` (`firebase deploy --only storage`) and Cloud Functions (`firebase deploy --only functions`)
+- [ ] Deploy updated `firestore.indexes.json` (`rootMomentId` + `visibility`), `storage.rules`, and Cloud Functions (`firebase deploy --only functions`)
 - [ ] Import `web/` into Vercel, configure env vars, attach optional custom domain, and verify App Links on device
 - [ ] Inspect remote GitHub Actions run `52173471250` / artifact `18002020984` certificate baseline on GitHub
-- [ ] Physical device verification (in-place update, App Links `verified`, FCM, Google Sign-In, Storage upload, Arabic RTL)
+- [ ] Physical device verification (in-place update, App Links `verified`, FCM, Google Sign-In, Storage upload, Arabic RTL, tablet split panes)
+
+## Major Product Experience Upgrade
+- [x] **Priority 1 — Rich Ripple Exploration System:** Dual-mode `RippleExplorationScreen` (collapsible nested Thread view with hidden counts & pagination + pan/zoom spatial Mind Map with bezier edges and ancestor highlight), double-tap Thread -> Mind Map transition, `rootMomentId` lineage indexing
+- [x] **Priority 2 — Intelligent User-Controlled Notifications:** `NotificationIntelligenceEngine` (weighted time-decayed signals, single `OPEN` ignored, quiet hours, grouping, deduplication, cooldowns, daily caps, descendant Ripple attribution), `NotificationPreferencesScreen` (7 categories, independent Push/In-App/Frequency/Priority), server-side `evaluateNotificationDeliveryPolicy` in `functions/src/helpers.ts` (`PulseRankingEngine` untouched)
+- [x] **Priority 3 — Complete In-App Chat Experience:** 1:1 + Group conversations, sorted `memberNames` fix, unread badges, conversation search, auto-scroll, read receipts (`readByUids`), non-private Moment/Ripple sharing (`SharedMomentBubble` + picker), report/block hooks, loading/empty/error states
+- [x] **Priority 4 — Dedicated Tablet Experience:** `MomentaWindowClass` (`COMPACT`/`MEDIUM`/`EXPANDED`), multi-column `LazyVerticalGrid` with `TabletMomentCard` on Pulse & Explore, two-pane Moment Detail, expanded split List-Detail Messages pane
+- [x] **Image Presentation Refinement:** Uncropped `ContentScale.Fit` on dark backdrop `#0E0E0D` + full-screen pinch/pan `MomentImageViewerDialog` with readable caption overlay
+- [x] Updated `firestore.rules` deployed live via `fax.DeployRules`; new emulator test cases added to `firestore.test.js` (emulator re-run pending `@firebase/rules-unit-testing` install)
+

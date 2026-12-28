@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.core.common.sanitizeFirestoreId
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.firebase.isPureCancellation
@@ -7,6 +8,10 @@ import com.example.domain.model.AppNotification
 import com.example.domain.model.SavedMoment
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
+import com.example.domain.notifications.InterestSignalRecord
+import com.example.domain.notifications.InterestSignalType
+import com.example.domain.notifications.NotificationIntelligenceEngine
+import com.example.domain.notifications.NotificationPreferences
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -302,6 +307,153 @@ class ProfileRepository(private val db: FirebaseFirestore) {
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun markAllNotificationsRead(notificationIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (notificationIds.isEmpty()) return Result.success(Unit)
+        val path = "users/$uid/notifications"
+        return try {
+            val batch = db.batch()
+            notificationIds.take(400).forEach { id ->
+                val ref = db.collection("users").document(uid).collection("notifications").document(id)
+                batch.update(ref, mapOf("read" to true))
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeNotificationPrefs(userId: String): Flow<NotificationPreferences> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(NotificationPreferences())
+            return@flow
+        }
+        val path = "users/$userId/private/notificationPrefs"
+        emitAll(
+            db.collection("users").document(userId).collection("private").document("notificationPrefs")
+                .snapshots()
+                .map { snap ->
+                    if (snap.exists()) {
+                        snap.toObject(NotificationPreferences::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?: NotificationPreferences(userId = userId)
+                    } else {
+                        NotificationPreferences(userId = userId)
+                    }
+                }
+                .catch { error ->
+                    if (error.isPureCancellation()) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(error, OperationType.GET, path)
+                    }
+                    emit(NotificationPreferences(userId = userId))
+                }
+        )
+    }
+
+    suspend fun saveNotificationPrefs(prefs: NotificationPreferences): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "users/$uid/private/notificationPrefs"
+        return try {
+            fun catMap(p: com.example.domain.notifications.NotificationCategoryPref) = mapOf(
+                "pushEnabled" to p.pushEnabled,
+                "inAppEnabled" to p.inAppEnabled,
+                "frequency" to p.frequency,
+                "priority" to p.priority
+            )
+            val payload = mapOf(
+                "userId" to uid,
+                "quietHoursEnabled" to prefs.quietHoursEnabled,
+                "quietStartHour" to prefs.quietStartHour.coerceIn(0L, 23L),
+                "quietEndHour" to prefs.quietEndHour.coerceIn(0L, 23L),
+                "groupingEnabled" to prefs.groupingEnabled,
+                "digestHour" to prefs.digestHour.coerceIn(0L, 23L),
+                "maxDailyInterestPushes" to prefs.maxDailyInterestPushes.coerceIn(0L, 10L),
+                "myMoments" to catMap(prefs.myMoments),
+                "contributions" to catMap(prefs.contributions),
+                "rippleActivity" to catMap(prefs.rippleActivity),
+                "connections" to catMap(prefs.connections),
+                "messages" to catMap(prefs.messages),
+                "interestDiscovery" to catMap(prefs.interestDiscovery),
+                "system" to catMap(prefs.system),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("users").document(uid).collection("private").document("notificationPrefs")
+                .set(payload)
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeInterestSignals(userId: String): Flow<List<InterestSignalRecord>> = flow {
+        if (userId.isBlank() || auth.currentUser?.uid != userId) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "users/$userId/interestSignals"
+        emitAll(
+            db.collection("users").document(userId).collection("interestSignals")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(InterestSignalRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.weightedScore }
+                }
+                .catch { error ->
+                    if (error.isPureCancellation()) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    emit(emptyList())
+                }
+        )
+    }
+
+    /**
+     * Records a lightweight owner-only behavioral signal with exponential time decay.
+     * Single accidental OPENs stay below notification thresholds.
+     */
+    suspend fun recordInterestSignal(topic: String, signalType: InterestSignalType) {
+        val uid = auth.currentUser?.uid ?: return
+        val cleanTopic = topic.trim().take(48)
+        if (cleanTopic.isBlank()) return
+        val signalId = sanitizeFirestoreId(cleanTopic.lowercase())
+        if (signalId.isBlank()) return
+        try {
+            val ref = db.collection("users").document(uid).collection("interestSignals").document(signalId)
+            val snap = ref.get().await()
+            val prevScore = snap.getDouble("weightedScore") ?: 0.0
+            val prevCount = (snap.get("eventCount") as? Number)?.toLong() ?: 0L
+            val prevUpdatedMs = snap.getTimestamp("updatedAt")?.toDate()?.time ?: 0L
+            val (nextScore, nextCount) = NotificationIntelligenceEngine.applySignal(
+                previousScore = prevScore,
+                previousCount = prevCount,
+                previousUpdatedMs = prevUpdatedMs,
+                signal = signalType,
+                nowMs = System.currentTimeMillis()
+            )
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "topic" to cleanTopic,
+                    "weightedScore" to nextScore.coerceIn(0.0, 500.0),
+                    "eventCount" to nextCount.coerceAtLeast(1L),
+                    "lastSignalType" to signalType.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (_: Exception) {
+            // Silent telemetry failure must never interrupt reading or participating
         }
     }
 }

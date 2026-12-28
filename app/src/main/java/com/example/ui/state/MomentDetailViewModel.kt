@@ -17,6 +17,7 @@ import com.example.domain.model.Moment
 import com.example.domain.model.MomentEvent
 import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
+import com.example.domain.notifications.InterestSignalType
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -77,6 +78,32 @@ class MomentDetailViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    private val _lineagePageSize = MutableStateFlow(40L)
+    val lineagePageSize: StateFlow<Long> = _lineagePageSize.asStateFlow()
+
+    val rootMomentId: StateFlow<String> = momentState
+        .map { state ->
+            (state as? UiState.Success)?.data?.effectiveRootMomentId?.ifBlank { momentId } ?: momentId
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), momentId)
+
+    val lineageMoments: StateFlow<List<Moment>> = kotlinx.coroutines.flow.combine(
+        rootMomentId,
+        _lineagePageSize
+    ) { rootId, pageSize -> rootId to pageSize }
+        .flatMapLatest { (rootId, pageSize) ->
+            container.momentRepository.observeRippleLineage(rootId, pageSize)
+        }
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    fun loadMoreLineage() {
+        _lineagePageSize.value = (_lineagePageSize.value + 40L).coerceAtMost(200L)
+    }
+
     val isResonated: StateFlow<Boolean> = container.momentRepository
         .observeIsResonated(momentId, currentUserId)
         .catch { error ->
@@ -106,6 +133,12 @@ class MomentDetailViewModel(
         val moment = (momentState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             container.momentRepository.toggleResonance(moment, isResonated.value)
+                .onSuccess { resonated ->
+                    if (resonated) {
+                        val topic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
+                        container.profileRepository.recordInterestSignal(topic, InterestSignalType.RESONATE)
+                    }
+                }
                 .onFailure { _feedback.value = it.localizedMessage ?: "Failed to update resonance." }
         }
     }
@@ -114,7 +147,11 @@ class MomentDetailViewModel(
         val moment = (momentState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
             container.momentRepository.joinMoment(moment)
-                .onSuccess { _feedback.value = "You joined this Moment" }
+                .onSuccess {
+                    val topic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
+                    container.profileRepository.recordInterestSignal(topic, InterestSignalType.JOIN)
+                    _feedback.value = "You joined this Moment"
+                }
                 .onFailure { _feedback.value = it.localizedMessage ?: "Could not join." }
         }
     }
@@ -161,6 +198,8 @@ class MomentDetailViewModel(
                 structuredPrompt = structuredPrompt,
                 structuredAnswer = structuredAnswer
             ).onSuccess {
+                val topic = moment.tags.firstOrNull()?.takeIf { it.isNotBlank() } ?: moment.momentTypeEnum.labelEn
+                container.profileRepository.recordInterestSignal(topic, InterestSignalType.CONTRIBUTE)
                 _feedback.value = "Contribution added"
                 onAdded()
             }.onFailure {

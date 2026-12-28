@@ -90,17 +90,21 @@ class MomentaMessagingService : FirebaseMessagingService() {
             PackageManager.PERMISSION_GRANTED
         if (!canNotify) return
 
+        val groupKey = data["groupKey"]?.takeIf { it.isNotBlank() } ?: "momenta_${kind.ifBlank { "general" }}"
         val notification = NotificationCompat.Builder(this, FcmTokenManager.CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(groupKey)
+            .setPriority(if (kind == "ARCHIVE_CONSENT" || kind == "MESSAGE") NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
             .setContentIntent(pendingIntent)
             .build()
 
-        NotificationManagerCompat.from(this).notify(System.currentTimeMillis().toInt(), notification)
+        val notifId = groupKey.hashCode()
+        NotificationManagerCompat.from(this).notify(notifId, notification)
     }
 }
 

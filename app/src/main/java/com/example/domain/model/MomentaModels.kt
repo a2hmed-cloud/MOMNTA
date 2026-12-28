@@ -156,6 +156,7 @@ data class Moment(
     val originMomentId: String = "",
     val originTitle: String = "",
     val originOwnerId: String = "",
+    val rootMomentId: String = "",
     val rippleGeneration: Long = 0L,
     val participantUids: List<String> = emptyList(),
     val invitedUids: List<String> = emptyList(),
@@ -172,6 +173,15 @@ data class Moment(
     val participationEnum: ParticipationPermission get() = ParticipationPermission.safeFrom(participation)
     val lifecycleEnum: MomentLifecycle get() = MomentLifecycle.safeFrom(lifecycle)
     val isRemix: Boolean get() = originMomentId.isNotBlank()
+    /** Reuses existing originMomentId as the direct parent reference without duplicating fields. */
+    val effectiveParentMomentId: String get() = originMomentId
+    /** Root Moment ID for full lineage queries; falls back safely for legacy Ripples or root Moments. */
+    val effectiveRootMomentId: String
+        get() = when {
+            rootMomentId.isNotBlank() -> rootMomentId
+            originMomentId.isNotBlank() -> originMomentId
+            else -> id
+        }
 }
 
 @Keep
@@ -270,9 +280,13 @@ data class Conversation(
     val title: String = "",
     val lastMessagePreview: String = "",
     val originMomentId: String = "",
+    val conversationKind: String = "DIRECT",
+    val unreadCount: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val isGroupConversation: Boolean get() = conversationKind == "GROUP" || memberUids.size > 2
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -284,8 +298,16 @@ data class ChatMessage(
     val body: String = "",
     val memberUids: List<String> = emptyList(),
     val readByUids: List<String> = emptyList(),
+    val messageType: String = "TEXT",
+    val sharedMomentId: String = "",
+    val sharedMomentTitle: String = "",
+    val sharedMomentType: String = "",
+    val sharedMomentVisibility: String = "",
+    val sharedRipple: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
-)
+) {
+    val hasSharedMoment: Boolean get() = sharedMomentId.isNotBlank()
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -295,9 +317,14 @@ data class AppNotification(
     val actorId: String = "",
     val actorName: String = "",
     val kind: String = "RESONATED",
+    val category: String = "",
     val title: String = "",
     val body: String = "",
     val targetId: String = "",
+    val groupKey: String = "",
+    val dedupKey: String = "",
+    val descendantActivity: Boolean = false,
+    val reason: String = "",
     val read: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null
 )

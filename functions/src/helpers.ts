@@ -152,3 +152,106 @@ export function partitionArchiveContributions(
   }
   return { approvedIds, excludedCount };
 }
+
+export type NotificationPrefKey =
+  | "myMoments"
+  | "contributions"
+  | "rippleActivity"
+  | "connections"
+  | "messages"
+  | "interestDiscovery"
+  | "system";
+
+export function mapKindToPrefKey(kind: unknown, category?: unknown): NotificationPrefKey {
+  switch (category) {
+    case "MY_MOMENTS":
+      return "myMoments";
+    case "CONTRIBUTIONS":
+      return "contributions";
+    case "RIPPLE_ACTIVITY":
+      return "rippleActivity";
+    case "CONNECTIONS":
+      return "connections";
+    case "MESSAGES":
+      return "messages";
+    case "INTEREST_DISCOVERY":
+      return "interestDiscovery";
+    case "SYSTEM":
+      return "system";
+  }
+  switch (kind) {
+    case "RESONATED":
+    case "JOINED":
+      return "myMoments";
+    case "CONTRIBUTED":
+      return "contributions";
+    case "REMIXED":
+      return "rippleActivity";
+    case "CONNECTION_REQUEST":
+      return "connections";
+    case "MESSAGE":
+      return "messages";
+    case "ARCHIVE_CONSENT":
+    default:
+      return "system";
+  }
+}
+
+export function isHourInQuietWindow(
+  hour: number,
+  startHour: number,
+  endHour: number
+): boolean {
+  const h = ((Math.floor(hour) % 24) + 24) % 24;
+  const start = ((Math.floor(startHour) % 24) + 24) % 24;
+  const end = ((Math.floor(endHour) % 24) + 24) % 24;
+  if (start === end) return false;
+  if (start < end) {
+    return h >= start && h < end;
+  }
+  return h >= start || h < end;
+}
+
+export interface NotificationDeliveryPolicyInput {
+  kind: unknown;
+  category?: unknown;
+  nowUtcHour: number;
+  prefs: Record<string, unknown> | null | undefined;
+}
+
+export function evaluateNotificationDeliveryPolicy(
+  input: NotificationDeliveryPolicyInput
+): { shouldSendPush: boolean; reason: string } {
+  if (!input.prefs) {
+    return { shouldSendPush: true, reason: "DEFAULT_ALLOW" };
+  }
+  const prefKey = mapKindToPrefKey(input.kind, input.category);
+  const catPref = input.prefs[prefKey] as Record<string, unknown> | undefined;
+
+  if (catPref) {
+    if (catPref.pushEnabled === false) {
+      return { shouldSendPush: false, reason: "CATEGORY_PUSH_DISABLED" };
+    }
+    if (catPref.frequency === "OFF") {
+      return { shouldSendPush: false, reason: "CATEGORY_OFF" };
+    }
+    if (catPref.frequency === "DIGEST") {
+      return { shouldSendPush: false, reason: "DEFERRED_TO_DIGEST" };
+    }
+  }
+
+  if (prefKey === "interestDiscovery" && input.prefs.maxDailyInterestPushes === 0) {
+    return { shouldSendPush: false, reason: "DAILY_INTEREST_CAP_ZERO" };
+  }
+
+  if (input.prefs.quietHoursEnabled === true && input.kind !== "ARCHIVE_CONSENT") {
+    const start = Number(input.prefs.quietStartHour ?? 22);
+    const end = Number(input.prefs.quietEndHour ?? 7);
+    if (isHourInQuietWindow(input.nowUtcHour, start, end)) {
+      return { shouldSendPush: false, reason: "QUIET_HOURS" };
+    }
+  }
+
+  return { shouldSendPush: true, reason: "ALLOW" };
+}
+

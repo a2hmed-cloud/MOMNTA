@@ -631,4 +631,120 @@ test("Firestore Media subcollection enforces Mixed Access, blocking, size cap, a
   );
 });
 
+test("Notification preferences, interest signals, rootMomentId, group chat & shared Moments obey zero-trust rules", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate(5000);
+
+  const catPref = { pushEnabled: true, inAppEnabled: true, frequency: "GROUPED", priority: "NORMAL" };
+  const validPrefs = {
+    userId: ALICE,
+    quietHoursEnabled: true,
+    quietStartHour: 22,
+    quietEndHour: 7,
+    groupingEnabled: true,
+    digestHour: 20,
+    maxDailyInterestPushes: 2,
+    myMoments: catPref,
+    contributions: catPref,
+    rippleActivity: catPref,
+    connections: catPref,
+    messages: catPref,
+    interestDiscovery: { pushEnabled: false, inAppEnabled: true, frequency: "DIGEST", priority: "LOW" },
+    system: { pushEnabled: true, inAppEnabled: true, frequency: "INSTANT", priority: "HIGH" },
+    updatedAt: ts,
+  };
+
+  // Owner can write/read own notificationPrefs; other users strictly denied
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set(validPrefs)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").get()
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set({
+      ...validPrefs,
+      quietStartHour: 25,
+    })
+  );
+
+  // Owner-only interestSignals isolation
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("interestSignals").doc("architecture").set({
+      userId: ALICE,
+      topic: "Architecture",
+      weightedScore: 4.5,
+      eventCount: 2,
+      lastSignalType: "SAVE",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("interestSignals").doc("architecture").get()
+  );
+
+  // Ripple Moment with rootMomentId allowed
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_ripple_rooted").set(
+      validMomentPayload(ALICE, {
+        originMomentId: "m_root",
+        rootMomentId: "m_root",
+        rippleGeneration: 1,
+      })
+    )
+  );
+
+  // Group conversation + MOMENT_SHARE message allowed for non-private, denied for PRIVATE
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").set({
+      memberUids: [ALICE, BOB, CHARLIE].sort(),
+      memberNames: ["Alice", "Bob", "Charlie"],
+      title: "Studio Circle",
+      lastMessagePreview: "",
+      conversationKind: "GROUP",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("grp_1").collection("messages").doc("msg_share_pub").set({
+      conversationId: "grp_1",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "Check this Moment",
+      memberUids: [ALICE, BOB, CHARLIE].sort(),
+      readByUids: [ALICE],
+      messageType: "MOMENT_SHARE",
+      sharedMomentId: "m_root",
+      sharedMomentTitle: "Open Studio",
+      sharedMomentType: "CREATION",
+      sharedMomentVisibility: "PUBLIC",
+      sharedRipple: false,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("grp_1").collection("messages").doc("msg_share_priv").set({
+      conversationId: "grp_1",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "Secret leak attempt",
+      memberUids: [ALICE, BOB, CHARLIE].sort(),
+      readByUids: [ALICE],
+      messageType: "MOMENT_SHARE",
+      sharedMomentId: "m_secret",
+      sharedMomentTitle: "Secret",
+      sharedMomentType: "EXPRESSION",
+      sharedMomentVisibility: "PRIVATE",
+      sharedRipple: false,
+      createdAt: ts,
+    })
+  );
+});
+
+
 

@@ -2,13 +2,13 @@ package com.example.ui.navigation
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -33,6 +35,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,6 +55,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.example.core.common.AppLanguage
+import com.example.core.designsystem.LocalFirestoreMediaLoader
+import com.example.core.designsystem.LocalMomentaWindowClass
+import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MutedPurple
 import com.example.core.designsystem.WarmBlack
 import com.example.core.designsystem.WarmBorder
@@ -65,10 +71,13 @@ import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.CreateMomentScreen
 import com.example.ui.screens.ExploreScreen
 import com.example.ui.screens.MomentDetailScreen
+import com.example.ui.screens.NotificationPreferencesScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.ProfileScreen
 import com.example.ui.screens.PulseScreen
+import com.example.ui.screens.RippleExplorationScreen
+import com.example.ui.screens.RippleViewMode
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.state.MomentDetailViewModel
 import com.example.ui.state.MomentaViewModel
@@ -81,12 +90,19 @@ object NavRoutes {
     const val CONNECTIONS = "connections"
     const val PROFILE = "profile"
     const val MOMENT_DETAIL = "moment/{momentId}"
+    const val RIPPLE_EXPLORER = "ripples/{rootMomentId}?focusId={focusId}&mode={mode}"
     const val CONVERSATION = "conversation/{conversationId}"
     const val NOTIFICATIONS = "notifications"
+    const val NOTIFICATION_PREFS = "notification_prefs"
     const val SETTINGS = "settings"
 
     fun momentDetail(momentId: String) = "moment/$momentId"
     fun conversation(conversationId: String) = "conversation/$conversationId"
+    fun rippleExplorer(
+        rootMomentId: String,
+        focusId: String = rootMomentId,
+        mode: RippleViewMode = RippleViewMode.THREAD
+    ) = "ripples/$rootMomentId?focusId=$focusId&mode=${mode.name}"
 }
 
 private data class TopDestination(
@@ -130,7 +146,9 @@ fun MomentaAppShell(
     val exploreQuery by vm.exploreQuery.collectAsStateWithLifecycle()
     val exploreTypeFilter by vm.exploreTypeFilter.collectAsStateWithLifecycle()
     val savedMoments by vm.savedMoments.collectAsStateWithLifecycle()
-    val notifications by vm.notifications.collectAsStateWithLifecycle()
+    val visibleNotifications by vm.visibleNotifications.collectAsStateWithLifecycle()
+    val notificationPrefs by vm.notificationPrefs.collectAsStateWithLifecycle()
+    val interestSignals by vm.interestSignals.collectAsStateWithLifecycle()
     val connections by vm.connections.collectAsStateWithLifecycle()
     val blocks by vm.blocks.collectAsStateWithLifecycle()
     val directoryProfiles by vm.directoryProfiles.collectAsStateWithLifecycle()
@@ -140,6 +158,12 @@ fun MomentaAppShell(
 
     val isArabic = language == AppLanguage.AR
     val snackbarHostState = remember { SnackbarHostState() }
+    val shareableMoments = remember(publicMomentsState, myMomentsState) {
+        val pub = (publicMomentsState as? UiState.Success)?.data.orEmpty()
+        val mine = (myMomentsState as? UiState.Success)?.data.orEmpty()
+        (pub + mine).distinctBy { it.id }
+    }
+    val unreadMessagesTotal = remember(conversations) { conversations.sumOf { it.unreadCount } }
 
     LaunchedEffect(feedback) {
         if (feedback != null) {
@@ -148,7 +172,6 @@ fun MomentaAppShell(
         }
     }
 
-    // Wait briefly for profile state, then route to Onboarding if not complete
     val loadedProfile = (profileUi as? UiState.Success)?.data
     if (profileUi is UiState.Success && (loadedProfile == null || !loadedProfile.onboardingComplete)) {
         OnboardingScreen(
@@ -176,6 +199,7 @@ fun MomentaAppShell(
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
     var pendingRemixOrigin by remember { mutableStateOf<Moment?>(null) }
+    var splitConversationId by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(pendingDeepLinkMomentId) {
         if (!pendingDeepLinkMomentId.isNullOrBlank()) {
@@ -186,28 +210,83 @@ fun MomentaAppShell(
 
     val showChrome = currentRoute in TOP_DESTINATIONS.map { it.route }
 
-    androidx.compose.runtime.CompositionLocalProvider(
-        com.example.core.designsystem.LocalFirestoreMediaLoader provides container.mediaStorageRepository
-    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useRail = maxWidth >= 600.dp
+        val windowClass = MomentaWindowClass.fromWidth(maxWidth)
+        val useRail = windowClass != MomentaWindowClass.COMPACT
 
-        Scaffold(
-            containerColor = WarmBlack,
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets.safeDrawing,
-            bottomBar = {
-                if (showChrome && !useRail) {
-                    androidx.compose.foundation.layout.Column {
-                        HorizontalDivider(color = WarmBorder, thickness = 0.5.dp)
-                        NavigationBar(
+        CompositionLocalProvider(
+            LocalFirestoreMediaLoader provides container.mediaStorageRepository,
+            LocalMomentaWindowClass provides windowClass
+        ) {
+            Scaffold(
+                containerColor = WarmBlack,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets.safeDrawing,
+                bottomBar = {
+                    if (showChrome && !useRail) {
+                        Column {
+                            HorizontalDivider(color = WarmBorder, thickness = 0.5.dp)
+                            NavigationBar(
+                                containerColor = WarmSurface,
+                                contentColor = WarmIvory,
+                                windowInsets = WindowInsets.navigationBars
+                            ) {
+                                TOP_DESTINATIONS.forEach { dest ->
+                                    val selected = currentRoute == dest.route
+                                    NavigationBarItem(
+                                        selected = selected,
+                                        onClick = {
+                                            if (dest.route == NavRoutes.CREATE) pendingRemixOrigin = null
+                                            navController.navigate(dest.route) {
+                                                popUpTo(NavRoutes.PULSE) { saveState = true }
+                                                launchSingleTop = true
+                                                restoreState = true
+                                            }
+                                        },
+                                        icon = {
+                                            if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
+                                                BadgedBox(badge = { Badge(containerColor = MutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                                    Icon(
+                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        contentDescription = if (isArabic) dest.labelAr else dest.labelEn
+                                                    )
+                                                }
+                                            } else {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = if (isArabic) dest.labelAr else dest.labelEn
+                                                )
+                                            }
+                                        },
+                                        label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
+                                        colors = NavigationBarItemDefaults.colors(
+                                            selectedIconColor = WarmIvory,
+                                            selectedTextColor = WarmIvory,
+                                            indicatorColor = MutedPurple.copy(alpha = 0.25f),
+                                            unselectedIconColor = WarmSecondaryText,
+                                            unselectedTextColor = WarmSecondaryText
+                                        ),
+                                        modifier = Modifier.testTag("nav_${dest.route}")
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (showChrome && useRail) {
+                        NavigationRail(
                             containerColor = WarmSurface,
-                            contentColor = WarmIvory,
-                            windowInsets = WindowInsets.navigationBars
+                            contentColor = WarmIvory
                         ) {
                             TOP_DESTINATIONS.forEach { dest ->
                                 val selected = currentRoute == dest.route
-                                NavigationBarItem(
+                                NavigationRailItem(
                                     selected = selected,
                                     onClick = {
                                         if (dest.route == NavRoutes.CREATE) pendingRemixOrigin = null
@@ -218,304 +297,365 @@ fun MomentaAppShell(
                                         }
                                     },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                            contentDescription = if (isArabic) dest.labelAr else dest.labelEn
-                                        )
+                                        if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
+                                            BadgedBox(badge = { Badge(containerColor = MutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                                Icon(
+                                                    imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                    contentDescription = if (isArabic) dest.labelAr else dest.labelEn
+                                                )
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                contentDescription = if (isArabic) dest.labelAr else dest.labelEn
+                                            )
+                                        }
                                     },
                                     label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
-                                    colors = NavigationBarItemDefaults.colors(
+                                    colors = NavigationRailItemDefaults.colors(
                                         selectedIconColor = WarmIvory,
                                         selectedTextColor = WarmIvory,
                                         indicatorColor = MutedPurple.copy(alpha = 0.25f),
                                         unselectedIconColor = WarmSecondaryText,
                                         unselectedTextColor = WarmSecondaryText
                                     ),
-                                    modifier = Modifier.testTag("nav_${dest.route}")
+                                    modifier = Modifier.testTag("rail_${dest.route}")
                                 )
                             }
                         }
                     }
-                }
-            }
-        ) { innerPadding ->
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-            ) {
-                if (showChrome && useRail) {
-                    NavigationRail(
-                        containerColor = WarmSurface,
-                        contentColor = WarmIvory
-                    ) {
-                        TOP_DESTINATIONS.forEach { dest ->
-                            val selected = currentRoute == dest.route
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = {
-                                    if (dest.route == NavRoutes.CREATE) pendingRemixOrigin = null
-                                    navController.navigate(dest.route) {
-                                        popUpTo(NavRoutes.PULSE) { saveState = true }
-                                        launchSingleTop = true
-                                        restoreState = true
-                                    }
-                                },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = if (isArabic) dest.labelAr else dest.labelEn
-                                    )
-                                },
-                                label = { Text(if (isArabic) dest.labelAr else dest.labelEn) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = WarmIvory,
-                                    selectedTextColor = WarmIvory,
-                                    indicatorColor = MutedPurple.copy(alpha = 0.25f),
-                                    unselectedIconColor = WarmSecondaryText,
-                                    unselectedTextColor = WarmSecondaryText
+
+                    Box(modifier = Modifier.weight(1f)) {
+                        NavHost(navController = navController, startDestination = NavRoutes.PULSE) {
+                            composable(NavRoutes.PULSE) {
+                                PulseScreen(
+                                    isArabic = isArabic,
+                                    selectedChannel = selectedChannel,
+                                    pulseState = pulseState,
+                                    savedMoments = savedMoments,
+                                    unreadNotificationCount = visibleNotifications.count { !it.read },
+                                    onSelectChannel = vm::selectChannel,
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onResonate = vm::toggleResonate,
+                                    onRemix = { origin ->
+                                        pendingRemixOrigin = origin
+                                        navController.navigate(NavRoutes.CREATE)
+                                    },
+                                    onSave = vm::toggleSave,
+                                    onCreateMoment = {
+                                        pendingRemixOrigin = null
+                                        navController.navigate(NavRoutes.CREATE)
+                                    },
+                                    onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) }
                                 )
-                            )
-                        }
-                    }
-                }
+                            }
 
-                Box(modifier = Modifier.weight(1f)) {
-                    NavHost(navController = navController, startDestination = NavRoutes.PULSE) {
-                        composable(NavRoutes.PULSE) {
-                            PulseScreen(
-                                isArabic = isArabic,
-                                selectedChannel = selectedChannel,
-                                pulseState = pulseState,
-                                savedMoments = savedMoments,
-                                unreadNotificationCount = notifications.count { !it.read },
-                                onSelectChannel = vm::selectChannel,
-                                onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
-                                onResonate = vm::toggleResonate,
-                                onRemix = { origin ->
-                                    pendingRemixOrigin = origin
-                                    navController.navigate(NavRoutes.CREATE)
-                                },
-                                onSave = vm::toggleSave,
-                                onCreateMoment = {
-                                    pendingRemixOrigin = null
-                                    navController.navigate(NavRoutes.CREATE)
-                                },
-                                onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) }
-                            )
-                        }
+                            composable(NavRoutes.EXPLORE) {
+                                ExploreScreen(
+                                    isArabic = isArabic,
+                                    query = exploreQuery,
+                                    typeFilter = exploreTypeFilter,
+                                    momentsState = publicMomentsState,
+                                    savedMoments = savedMoments,
+                                    onQueryChange = vm::setExploreQuery,
+                                    onTypeFilterChange = vm::setExploreTypeFilter,
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onResonate = vm::toggleResonate,
+                                    onRemix = { origin ->
+                                        pendingRemixOrigin = origin
+                                        navController.navigate(NavRoutes.CREATE)
+                                    },
+                                    onSave = vm::toggleSave
+                                )
+                            }
 
-                        composable(NavRoutes.EXPLORE) {
-                            ExploreScreen(
-                                isArabic = isArabic,
-                                query = exploreQuery,
-                                typeFilter = exploreTypeFilter,
-                                momentsState = publicMomentsState,
-                                savedMoments = savedMoments,
-                                onQueryChange = vm::setExploreQuery,
-                                onTypeFilterChange = vm::setExploreTypeFilter,
-                                onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
-                                onResonate = vm::toggleResonate,
-                                onRemix = { origin ->
-                                    pendingRemixOrigin = origin
-                                    navController.navigate(NavRoutes.CREATE)
-                                },
-                                onSave = vm::toggleSave
-                            )
-                        }
+                            composable(NavRoutes.CREATE) {
+                                CreateMomentScreen(
+                                    isArabic = isArabic,
+                                    originMoment = pendingRemixOrigin,
+                                    aiSuggestionState = aiSuggestionState,
+                                    onRequestAiSuggestion = { t, d -> vm.requestAiMomentSuggestion(t, d, isArabic) },
+                                    onDismissAiSuggestion = vm::clearAiSuggestion,
+                                    onSubmit = { title, desc, purpose, type, vis, part, tags, cover ->
+                                        vm.createMoment(
+                                            title = title,
+                                            description = desc,
+                                            purpose = purpose,
+                                            type = type,
+                                            visibility = vis,
+                                            participation = part,
+                                            tags = tags,
+                                            coverKey = cover,
+                                            originMoment = pendingRemixOrigin,
+                                            onCreated = { id ->
+                                                pendingRemixOrigin = null
+                                                navController.navigate(NavRoutes.momentDetail(id)) {
+                                                    popUpTo(NavRoutes.PULSE)
+                                                }
+                                            }
+                                        )
+                                    }
+                                )
+                            }
 
-                        composable(NavRoutes.CREATE) {
-                            CreateMomentScreen(
-                                isArabic = isArabic,
-                                originMoment = pendingRemixOrigin,
-                                aiSuggestionState = aiSuggestionState,
-                                onRequestAiSuggestion = { t, d -> vm.requestAiMomentSuggestion(t, d, isArabic) },
-                                onDismissAiSuggestion = vm::clearAiSuggestion,
-                                onSubmit = { title, desc, purpose, type, vis, part, tags, cover ->
-                                    vm.createMoment(
-                                        title = title,
-                                        description = desc,
-                                        purpose = purpose,
-                                        type = type,
-                                        visibility = vis,
-                                        participation = part,
-                                        tags = tags,
-                                        coverKey = cover,
-                                        originMoment = pendingRemixOrigin,
-                                        onCreated = { id ->
-                                            pendingRemixOrigin = null
-                                            navController.navigate(NavRoutes.momentDetail(id)) {
-                                                popUpTo(NavRoutes.PULSE)
+                            composable(NavRoutes.CONNECTIONS) {
+                                val splitMsgs by remember(splitConversationId) {
+                                    if (splitConversationId.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
+                                    else vm.observeMessages(splitConversationId!!)
+                                }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                                ConnectionsScreen(
+                                    isArabic = isArabic,
+                                    currentUserId = currentUserId,
+                                    connections = connections,
+                                    blocks = blocks,
+                                    directoryProfiles = directoryProfiles,
+                                    conversations = conversations,
+                                    shareableMoments = shareableMoments,
+                                    onAcceptRequest = vm::acceptConnection,
+                                    onRemoveConnection = vm::removeConnection,
+                                    onSendRequest = { vm.sendConnectionRequest(it) },
+                                    onBlockUser = vm::blockUser,
+                                    onUnblockUser = vm::unblockUser,
+                                    onMessageUser = { otherId, otherName ->
+                                        vm.startConversation(otherId, otherName) { convId ->
+                                            if (windowClass == MomentaWindowClass.EXPANDED) {
+                                                splitConversationId = convId
+                                            } else {
+                                                navController.navigate(NavRoutes.conversation(convId))
                                             }
                                         }
-                                    )
-                                }
-                            )
-                        }
-
-                        composable(NavRoutes.CONNECTIONS) {
-                            ConnectionsScreen(
-                                isArabic = isArabic,
-                                currentUserId = currentUserId,
-                                connections = connections,
-                                blocks = blocks,
-                                directoryProfiles = directoryProfiles,
-                                conversations = conversations,
-                                onAcceptRequest = vm::acceptConnection,
-                                onRemoveConnection = vm::removeConnection,
-                                onSendRequest = { vm.sendConnectionRequest(it) },
-                                onBlockUser = vm::blockUser,
-                                onUnblockUser = vm::unblockUser,
-                                onMessageUser = { otherId, otherName ->
-                                    vm.startConversation(otherId, otherName) { convId ->
-                                        navController.navigate(NavRoutes.conversation(convId))
-                                    }
-                                },
-                                onOpenConversation = { convId -> navController.navigate(NavRoutes.conversation(convId)) }
-                            )
-                        }
-
-                        composable(NavRoutes.PROFILE) {
-                            ProfileScreen(
-                                isArabic = isArabic,
-                                profile = loadedProfile,
-                                myMomentsState = myMomentsState,
-                                savedMoments = savedMoments,
-                                connectionsCount = connections.count { it.status == "ACCEPTED" },
-                                onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
-                                onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) }
-                            )
-                        }
-
-                        composable(
-                            route = NavRoutes.MOMENT_DETAIL,
-                            arguments = listOf(navArgument("momentId") { type = NavType.StringType }),
-                            deepLinks = listOf(
-                                navDeepLink { uriPattern = "momenta://moment/{momentId}" },
-                                navDeepLink { uriPattern = "${com.example.BuildConfig.APP_LINKS_BASE_URL}/moment/{momentId}" }
-                            )
-                        ) { entry ->
-                            val momentId = entry.arguments?.getString("momentId").orEmpty()
-                            val detailVm: MomentDetailViewModel = viewModel(
-                                key = "${currentUserId}_$momentId",
-                                factory = MomentDetailViewModel.factory(momentId, currentUserId, container)
-                            )
-                            val detailMomentState by detailVm.momentState.collectAsStateWithLifecycle()
-                            val contributions by detailVm.contributions.collectAsStateWithLifecycle()
-                            val events by detailVm.events.collectAsStateWithLifecycle()
-                            val rippleBranches by detailVm.rippleBranches.collectAsStateWithLifecycle()
-                            val uploadProgress by detailVm.uploadProgress.collectAsStateWithLifecycle()
-                            val isResonated by detailVm.isResonated.collectAsStateWithLifecycle()
-                            val archiveRequests by detailVm.archiveRequests.collectAsStateWithLifecycle()
-                            val archiveSummaryState by detailVm.archiveSummaryState.collectAsStateWithLifecycle()
-                            val detailFeedback by detailVm.feedback.collectAsStateWithLifecycle()
-
-                            LaunchedEffect(detailFeedback) {
-                                if (detailFeedback != null) {
-                                    snackbarHostState.showSnackbar(detailFeedback!!)
-                                    detailVm.clearFeedback()
-                                }
+                                    },
+                                    onCreateGroupConversation = { title, members ->
+                                        vm.createGroupConversation(title, members) { convId ->
+                                            if (windowClass == MomentaWindowClass.EXPANDED) {
+                                                splitConversationId = convId
+                                            } else {
+                                                navController.navigate(NavRoutes.conversation(convId))
+                                            }
+                                        }
+                                    },
+                                    onOpenConversation = { convId -> navController.navigate(NavRoutes.conversation(convId)) },
+                                    selectedConversationId = splitConversationId,
+                                    selectedConversationMessages = splitMsgs,
+                                    onSelectConversationForSplit = { splitConversationId = it },
+                                    onSendSplitMessage = { conv, text -> vm.sendMessage(conv, text) },
+                                    onShareMomentInSplit = { conv, m, note -> vm.shareMomentInConversation(conv, m, note) },
+                                    onMarkSplitRead = vm::markMessagesRead,
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) }
+                                )
                             }
 
-                            MomentDetailScreen(
-                                isArabic = isArabic,
-                                currentUserId = currentUserId,
-                                momentState = detailMomentState,
-                                contributions = contributions,
-                                events = events,
-                                rippleBranches = rippleBranches,
-                                uploadProgress = uploadProgress,
-                                isResonated = isResonated,
-                                archiveRequests = archiveRequests,
-                                archiveSummaryState = archiveSummaryState,
-                                onBack = { navController.popBackStack() },
-                                onResonate = detailVm::toggleResonance,
-                                onJoin = detailVm::joinMoment,
-                                onRemix = { origin ->
-                                    pendingRemixOrigin = origin
-                                    navController.navigate(NavRoutes.CREATE)
-                                },
-                                onOpenOrigin = { origId -> navController.navigate(NavRoutes.momentDetail(origId)) },
-                                onAddContribution = { type, body, link, img, prompt, answer ->
-                                    detailVm.submitContribution(
-                                        authorName = loadedProfile?.displayName ?: userDisplayName ?: "Member",
-                                        authorPseudonym = loadedProfile?.pseudonym.orEmpty(),
-                                        contentType = type,
-                                        body = body,
-                                        linkUrl = link,
-                                        imageUri = img,
-                                        structuredPrompt = prompt,
-                                        structuredAnswer = answer,
-                                        onAdded = {}
-                                    )
-                                },
-                                onEditMoment = detailVm::updateMoment,
-                                onEditContribution = detailVm::editContribution,
-                                onDeleteContribution = detailVm::deleteContribution,
-                                onInitiateClosing = detailVm::initiateClosing,
-                                onRespondConsent = detailVm::respondToConsent,
-                                onFinalizeArchive = detailVm::finalizeArchive,
-                                onGenerateArchiveSummary = { detailVm.generateArchiveSummary(isArabic) },
-                                onReport = { id, reason -> vm.reportContent("MOMENT", id, reason) }
-                            )
-                        }
+                            composable(NavRoutes.PROFILE) {
+                                ProfileScreen(
+                                    isArabic = isArabic,
+                                    profile = loadedProfile,
+                                    myMomentsState = myMomentsState,
+                                    savedMoments = savedMoments,
+                                    connectionsCount = connections.count { it.status == "ACCEPTED" },
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onOpenSettings = { navController.navigate(NavRoutes.SETTINGS) }
+                                )
+                            }
 
-                        composable(
-                            route = NavRoutes.CONVERSATION,
-                            arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
-                        ) { entry ->
-                            val convId = entry.arguments?.getString("conversationId").orEmpty()
-                            val conversation = conversations.firstOrNull { it.id == convId }
-                            val messages by remember(convId) { vm.observeMessages(convId) }
-                                .collectAsStateWithLifecycle(initialValue = emptyList())
-                            ConversationScreen(
-                                isArabic = isArabic,
-                                currentUserId = currentUserId,
-                                conversation = conversation,
-                                messages = messages,
-                                onBack = { navController.popBackStack() },
-                                onSendMessage = { text ->
-                                    if (conversation != null) vm.sendMessage(conversation, text)
-                                }
-                            )
-                        }
+                            composable(
+                                route = NavRoutes.MOMENT_DETAIL,
+                                arguments = listOf(navArgument("momentId") { type = NavType.StringType }),
+                                deepLinks = listOf(
+                                    navDeepLink { uriPattern = "momenta://moment/{momentId}" },
+                                    navDeepLink { uriPattern = "${com.example.BuildConfig.APP_LINKS_BASE_URL}/moment/{momentId}" }
+                                )
+                            ) { entry ->
+                                val momentId = entry.arguments?.getString("momentId").orEmpty()
+                                val detailVm: MomentDetailViewModel = viewModel(
+                                    key = "${currentUserId}_$momentId",
+                                    factory = MomentDetailViewModel.factory(momentId, currentUserId, container)
+                                )
+                                val detailMomentState by detailVm.momentState.collectAsStateWithLifecycle()
+                                val contributions by detailVm.contributions.collectAsStateWithLifecycle()
+                                val events by detailVm.events.collectAsStateWithLifecycle()
+                                val rippleBranches by detailVm.rippleBranches.collectAsStateWithLifecycle()
+                                val uploadProgress by detailVm.uploadProgress.collectAsStateWithLifecycle()
+                                val isResonated by detailVm.isResonated.collectAsStateWithLifecycle()
+                                val archiveRequests by detailVm.archiveRequests.collectAsStateWithLifecycle()
+                                val archiveSummaryState by detailVm.archiveSummaryState.collectAsStateWithLifecycle()
+                                val detailFeedback by detailVm.feedback.collectAsStateWithLifecycle()
 
-                        composable(NavRoutes.NOTIFICATIONS) {
-                            NotificationsScreen(
-                                isArabic = isArabic,
-                                notifications = notifications,
-                                onBack = { navController.popBackStack() },
-                                onOpenNotification = { n ->
-                                    vm.markNotificationRead(n.id)
-                                    if (n.kind == "CONNECTION_REQUEST") {
-                                        navController.navigate(NavRoutes.CONNECTIONS)
-                                    } else if (n.targetId.isNotBlank()) {
-                                        navController.navigate(NavRoutes.momentDetail(n.targetId))
+                                LaunchedEffect(detailFeedback) {
+                                    if (detailFeedback != null) {
+                                        snackbarHostState.showSnackbar(detailFeedback!!)
+                                        detailVm.clearFeedback()
                                     }
                                 }
-                            )
-                        }
 
-                        composable(NavRoutes.SETTINGS) {
-                            SettingsScreen(
-                                isArabic = isArabic,
-                                currentLanguage = language,
-                                profile = loadedProfile,
-                                privateInfo = privateInfo,
-                                onBack = { navController.popBackStack() },
-                                onLanguageChange = { lang ->
-                                    onLanguageChange(lang)
-                                    vm.setLanguage(lang)
-                                },
-                                onSaveProfile = vm::updateProfile,
-                                onSavePrivacy = vm::updatePrivacy,
-                                onSignOut = onSignOut
-                            )
+                                MomentDetailScreen(
+                                    isArabic = isArabic,
+                                    currentUserId = currentUserId,
+                                    momentState = detailMomentState,
+                                    contributions = contributions,
+                                    events = events,
+                                    rippleBranches = rippleBranches,
+                                    conversations = conversations,
+                                    uploadProgress = uploadProgress,
+                                    isResonated = isResonated,
+                                    archiveRequests = archiveRequests,
+                                    archiveSummaryState = archiveSummaryState,
+                                    onBack = { navController.popBackStack() },
+                                    onResonate = detailVm::toggleResonance,
+                                    onJoin = detailVm::joinMoment,
+                                    onRemix = { origin ->
+                                        pendingRemixOrigin = origin
+                                        navController.navigate(NavRoutes.CREATE)
+                                    },
+                                    onOpenOrigin = { origId -> navController.navigate(NavRoutes.momentDetail(origId)) },
+                                    onOpenRippleExplorer = { rootId, focusId, mode ->
+                                        navController.navigate(NavRoutes.rippleExplorer(rootId, focusId, mode))
+                                    },
+                                    onShareToConversation = { conv, m -> vm.shareMomentInConversation(conv, m) },
+                                    onAddContribution = { type, body, link, img, prompt, answer ->
+                                        detailVm.submitContribution(
+                                            authorName = loadedProfile?.displayName ?: userDisplayName ?: "Member",
+                                            authorPseudonym = loadedProfile?.pseudonym.orEmpty(),
+                                            contentType = type,
+                                            body = body,
+                                            linkUrl = link,
+                                            imageUri = img,
+                                            structuredPrompt = prompt,
+                                            structuredAnswer = answer,
+                                            onAdded = {}
+                                        )
+                                    },
+                                    onEditMoment = detailVm::updateMoment,
+                                    onEditContribution = detailVm::editContribution,
+                                    onDeleteContribution = detailVm::deleteContribution,
+                                    onInitiateClosing = detailVm::initiateClosing,
+                                    onRespondConsent = detailVm::respondToConsent,
+                                    onFinalizeArchive = detailVm::finalizeArchive,
+                                    onGenerateArchiveSummary = { detailVm.generateArchiveSummary(isArabic) },
+                                    onReport = { id, reason -> vm.reportContent("MOMENT", id, reason) }
+                                )
+                            }
+
+                            composable(
+                                route = NavRoutes.RIPPLE_EXPLORER,
+                                arguments = listOf(
+                                    navArgument("rootMomentId") { type = NavType.StringType },
+                                    navArgument("focusId") { type = NavType.StringType; defaultValue = "" },
+                                    navArgument("mode") { type = NavType.StringType; defaultValue = RippleViewMode.THREAD.name }
+                                )
+                            ) { entry ->
+                                val rootId = entry.arguments?.getString("rootMomentId").orEmpty()
+                                val focusId = entry.arguments?.getString("focusId").orEmpty()
+                                val modeName = entry.arguments?.getString("mode").orEmpty()
+                                val initialMode = runCatching { RippleViewMode.valueOf(modeName) }.getOrDefault(RippleViewMode.THREAD)
+
+                                val lineageVm: MomentDetailViewModel = viewModel(
+                                    key = "${currentUserId}_lineage_$rootId",
+                                    factory = MomentDetailViewModel.factory(rootId, currentUserId, container)
+                                )
+                                val rootState by lineageVm.momentState.collectAsStateWithLifecycle()
+                                val lineageMoments by lineageVm.lineageMoments.collectAsStateWithLifecycle()
+                                val pageSize by lineageVm.lineagePageSize.collectAsStateWithLifecycle()
+                                val rootMoment = (rootState as? UiState.Success)?.data
+                                val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
+
+                                RippleExplorationScreen(
+                                    isArabic = isArabic,
+                                    currentUserId = currentUserId,
+                                    rootMoment = rootMoment,
+                                    lineageMoments = lineageMoments,
+                                    blockedIds = blockedIds,
+                                    initialFocusId = focusId.ifBlank { rootId },
+                                    initialMode = initialMode,
+                                    hasMore = lineageMoments.size >= pageSize.toInt(),
+                                    onLoadMore = lineageVm::loadMoreLineage,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) }
+                                )
+                            }
+
+                            composable(
+                                route = NavRoutes.CONVERSATION,
+                                arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                            ) { entry ->
+                                val convId = entry.arguments?.getString("conversationId").orEmpty()
+                                val conversation = conversations.firstOrNull { it.id == convId }
+                                val messages by remember(convId) { vm.observeMessages(convId) }
+                                    .collectAsStateWithLifecycle(initialValue = emptyList())
+                                ConversationScreen(
+                                    isArabic = isArabic,
+                                    currentUserId = currentUserId,
+                                    conversation = conversation,
+                                    messages = messages,
+                                    shareableMoments = shareableMoments,
+                                    onBack = { navController.popBackStack() },
+                                    onSendMessage = { text ->
+                                        if (conversation != null) vm.sendMessage(conversation, text)
+                                    },
+                                    onShareMoment = { m, note ->
+                                        if (conversation != null) vm.shareMomentInConversation(conversation, m, note)
+                                    },
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onMarkRead = { msgs -> vm.markMessagesRead(convId, msgs) },
+                                    onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
+                                    onBlockUser = vm::blockUser
+                                )
+                            }
+
+                            composable(NavRoutes.NOTIFICATIONS) {
+                                NotificationsScreen(
+                                    isArabic = isArabic,
+                                    notifications = visibleNotifications,
+                                    groupingEnabled = notificationPrefs.groupingEnabled,
+                                    onBack = { navController.popBackStack() },
+                                    onOpenPreferences = { navController.navigate(NavRoutes.NOTIFICATION_PREFS) },
+                                    onMarkAllRead = vm::markAllNotificationsRead,
+                                    onOpenNotification = { n ->
+                                        vm.markNotificationRead(n.id)
+                                        when {
+                                            n.kind == "CONNECTION_REQUEST" -> navController.navigate(NavRoutes.CONNECTIONS)
+                                            n.kind == "MESSAGE" && n.targetId.isNotBlank() -> navController.navigate(NavRoutes.conversation(n.targetId))
+                                            n.targetId.isNotBlank() -> navController.navigate(NavRoutes.momentDetail(n.targetId))
+                                        }
+                                    }
+                                )
+                            }
+
+                            composable(NavRoutes.NOTIFICATION_PREFS) {
+                                NotificationPreferencesScreen(
+                                    isArabic = isArabic,
+                                    initialPrefs = notificationPrefs,
+                                    interestSignals = interestSignals,
+                                    onBack = { navController.popBackStack() },
+                                    onSave = { updated ->
+                                        vm.saveNotificationPrefs(updated, isArabic)
+                                        navController.popBackStack()
+                                    }
+                                )
+                            }
+
+                            composable(NavRoutes.SETTINGS) {
+                                SettingsScreen(
+                                    isArabic = isArabic,
+                                    currentLanguage = language,
+                                    profile = loadedProfile,
+                                    privateInfo = privateInfo,
+                                    onBack = { navController.popBackStack() },
+                                    onLanguageChange = { lang ->
+                                        onLanguageChange(lang)
+                                        vm.setLanguage(lang)
+                                    },
+                                    onSaveProfile = vm::updateProfile,
+                                    onSavePrivacy = vm::updatePrivacy,
+                                    onOpenNotificationPrefs = { navController.navigate(NavRoutes.NOTIFICATION_PREFS) },
+                                    onSignOut = onSignOut
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
     }
 }

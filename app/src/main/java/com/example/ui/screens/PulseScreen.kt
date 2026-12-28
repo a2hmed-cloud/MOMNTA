@@ -6,15 +6,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -26,6 +28,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,10 +42,15 @@ import com.example.R
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.EditorialErrorBanner
+import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaBrandMark
+import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.MomentCard
+import com.example.core.designsystem.MomentImageViewerData
+import com.example.core.designsystem.MomentImageViewerDialog
 import com.example.core.designsystem.MutedPurple
 import com.example.core.designsystem.NeutralAccent
+import com.example.core.designsystem.TabletMomentCard
 import com.example.core.designsystem.WarmBlack
 import com.example.core.designsystem.WarmIvory
 import com.example.core.designsystem.WarmSecondaryText
@@ -64,7 +75,10 @@ fun PulseScreen(
     onCreateMoment: () -> Unit,
     onOpenNotifications: () -> Unit
 ) {
+    val windowClass = LocalMomentaWindowClass.current
+    val isTablet = windowClass != MomentaWindowClass.COMPACT
     val savedIds = savedMoments.map { it.momentId }.toSet()
+    var viewerData by remember { mutableStateOf<MomentImageViewerData?>(null) }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -75,7 +89,7 @@ fun PulseScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .widthIn(max = 640.dp)
+                .widthIn(max = if (windowClass == MomentaWindowClass.EXPANDED) 1280.dp else if (isTablet) 920.dp else 640.dp)
         ) {
             // Editorial header
             Row(
@@ -144,6 +158,12 @@ fun PulseScreen(
                 }
             }
 
+            val channelSubtitle = when (selectedChannel) {
+                PulseChannel.FOR_YOU -> if (isArabic) "مختارات هادئة بحسب اهتماماتك والمشاركة الحقيقية." else "Curated calmly around relevance and meaningful participation."
+                PulseChannel.AROUND_INTERESTS -> if (isArabic) "لحظات متصلة بالمواضيع التي اخترتها." else "Living experiences anchored to your chosen interests."
+                PulseChannel.UNEXPECTED -> if (isArabic) "اكتشافات مغايرة خارج دائرتك المعتادة." else "Thoughtful discoveries beyond your usual circle."
+            }
+
             when (pulseState) {
                 is UiState.Loading -> {
                     Box(
@@ -173,6 +193,50 @@ fun PulseScreen(
                             actionLabel = if (isArabic) "إنشاء لحظة" else "Create a Moment",
                             onAction = onCreateMoment
                         )
+                    } else if (isTablet) {
+                        val gridCells = if (windowClass == MomentaWindowClass.EXPANDED) {
+                            GridCells.Adaptive(minSize = 320.dp)
+                        } else {
+                            GridCells.Fixed(2)
+                        }
+                        LazyVerticalGrid(
+                            columns = gridCells,
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize().testTag("pulse_tablet_grid")
+                        ) {
+                            item(span = { GridItemSpan(maxLineSpan) }) {
+                                Text(
+                                    text = channelSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = WarmSecondaryText,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            gridItems(pulseState.data, key = { it.moment.id }) { ranked ->
+                                val m = ranked.moment
+                                TabletMomentCard(
+                                    moment = m,
+                                    isArabic = isArabic,
+                                    explanation = "${stringResource(R.string.pulse_why_prefix)} ${ranked.explanation(isArabic)}",
+                                    isSaved = m.id in savedIds,
+                                    onOpen = { onOpenMoment(m.id) },
+                                    onResonate = { onResonate(m) },
+                                    onRemix = { onRemix(m) },
+                                    onSave = { onSave(m) },
+                                    onImageClick = {
+                                        viewerData = MomentImageViewerData(
+                                            imageKey = m.coverKey,
+                                            title = m.title,
+                                            subtitle = m.ownerDisplayName + if (m.purpose.isNotBlank()) " · ${m.purpose}" else "",
+                                            badge = m.momentTypeEnum.label(isArabic),
+                                            openMomentId = m.id
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     } else {
                         LazyColumn(
                             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 28.dp),
@@ -181,26 +245,32 @@ fun PulseScreen(
                         ) {
                             item {
                                 Text(
-                                    text = when (selectedChannel) {
-                                        PulseChannel.FOR_YOU -> if (isArabic) "مختارات هادئة بحسب اهتماماتك والمشاركة الحقيقية." else "Curated calmly around relevance and meaningful participation."
-                                        PulseChannel.AROUND_INTERESTS -> if (isArabic) "لحظات متصلة بالمواضيع التي اخترتها." else "Living experiences anchored to your chosen interests."
-                                        PulseChannel.UNEXPECTED -> if (isArabic) "اكتشافات مغايرة خارج دائرتك المعتادة." else "Thoughtful discoveries beyond your usual circle."
-                                    },
+                                    text = channelSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = WarmSecondaryText,
                                     modifier = Modifier.padding(bottom = 2.dp)
                                 )
                             }
                             items(pulseState.data, key = { it.moment.id }) { ranked ->
+                                val m = ranked.moment
                                 MomentCard(
-                                    moment = ranked.moment,
+                                    moment = m,
                                     isArabic = isArabic,
                                     explanation = "${stringResource(R.string.pulse_why_prefix)} ${ranked.explanation(isArabic)}",
-                                    isSaved = ranked.moment.id in savedIds,
-                                    onOpen = { onOpenMoment(ranked.moment.id) },
-                                    onResonate = { onResonate(ranked.moment) },
-                                    onRemix = { onRemix(ranked.moment) },
-                                    onSave = { onSave(ranked.moment) }
+                                    isSaved = m.id in savedIds,
+                                    onOpen = { onOpenMoment(m.id) },
+                                    onResonate = { onResonate(m) },
+                                    onRemix = { onRemix(m) },
+                                    onSave = { onSave(m) },
+                                    onImageClick = {
+                                        viewerData = MomentImageViewerData(
+                                            imageKey = m.coverKey,
+                                            title = m.title,
+                                            subtitle = m.ownerDisplayName + if (m.purpose.isNotBlank()) " · ${m.purpose}" else "",
+                                            badge = m.momentTypeEnum.label(isArabic),
+                                            openMomentId = m.id
+                                        )
+                                    }
                                 )
                             }
                         }
@@ -208,5 +278,14 @@ fun PulseScreen(
                 }
             }
         }
+    }
+
+    viewerData?.let { data ->
+        MomentImageViewerDialog(
+            data = data,
+            isArabic = isArabic,
+            onDismiss = { viewerData = null },
+            onOpenMoment = onOpenMoment
+        )
     }
 }
