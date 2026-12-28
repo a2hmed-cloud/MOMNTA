@@ -523,3 +523,112 @@ test("Moment updates: owner edit, append-only join, resonance, and remix counter
   );
 });
 
+test("Firestore Media subcollection enforces Mixed Access, blocking, size cap, and immutability", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE).firestore();
+  const ts = pastDate(5000);
+
+  const validMedia = (overrides = {}) => ({
+    ownerId: ALICE,
+    momentId: "m_pub_media",
+    scope: "COVER",
+    contentType: "image/jpeg",
+    width: 800,
+    height: 600,
+    sizeBytes: 1200,
+    base64Data: "AAAA".repeat(100),
+    createdAt: ts,
+    ...overrides,
+  });
+
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_pub_media").set(
+      validMomentPayload(ALICE, { visibility: "PUBLIC", participation: "OPEN" })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_priv_media").set(
+      validMomentPayload(ALICE, { visibility: "PRIVATE", participation: "VIEW_ONLY" })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_vo_media").set(
+      validMomentPayload(ALICE, { visibility: "PUBLIC", participation: "VIEW_ONLY" })
+    )
+  );
+
+  // Owner uploads COVER on own public Moment; Bob cannot upload COVER on Alice's Moment
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_pub_media").collection("media").doc("cover1").set(validMedia())
+  );
+  await assertFails(
+    bobDb.collection("moments").doc("m_pub_media").collection("media").doc("cover_evil").set(
+      validMedia({ ownerId: BOB })
+    )
+  );
+
+  // Bob can read PUBLIC media; listing media is forbidden; updates are immutable
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_pub_media").collection("media").doc("cover1").get()
+  );
+  await assertFails(
+    bobDb.collection("moments").doc("m_pub_media").collection("media").get()
+  );
+  await assertFails(
+    aliceDb.collection("moments").doc("m_pub_media").collection("media").doc("cover1").update({
+      base64Data: "BBBB",
+    })
+  );
+
+  // Owner uploads COVER on PRIVATE Moment; Bob is strictly DENIED reading it
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_priv_media").collection("media").doc("priv1").set(
+      validMedia({ momentId: "m_priv_media" })
+    )
+  );
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_priv_media").collection("media").doc("priv1").get()
+  );
+  await assertFails(
+    bobDb.collection("moments").doc("m_priv_media").collection("media").doc("priv1").get()
+  );
+
+  // OPEN participant can upload CONTRIBUTION media; VIEW_ONLY participant is DENIED
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m_pub_media").collection("media").doc("contrib1").set(
+      validMedia({ ownerId: BOB, scope: "CONTRIBUTION" })
+    )
+  );
+  await assertFails(
+    bobDb.collection("moments").doc("m_vo_media").collection("media").doc("contrib_denied").set(
+      validMedia({ ownerId: BOB, momentId: "m_vo_media", scope: "CONTRIBUTION" })
+    )
+  );
+
+  // Blocked user cannot read even PUBLIC Moment media
+  await assertSucceeds(
+    aliceDb.collection("blocks").doc(`${ALICE}_${CHARLIE}`).set({
+      blockerId: ALICE,
+      blockedId: CHARLIE,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    charlieDb.collection("moments").doc("m_pub_media").collection("media").doc("cover1").get()
+  );
+
+  // Invalid MIME & oversized payload denied
+  await assertFails(
+    aliceDb.collection("moments").doc("m_pub_media").collection("media").doc("bad_mime").set(
+      validMedia({ contentType: "image/svg+xml" })
+    )
+  );
+  await assertFails(
+    aliceDb.collection("moments").doc("m_pub_media").collection("media").doc("too_big").set(
+      validMedia({ sizeBytes: 500001 })
+    )
+  );
+});
+
+

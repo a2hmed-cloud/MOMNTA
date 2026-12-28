@@ -186,6 +186,9 @@ fun MomentaAppShell(
 
     val showChrome = currentRoute in TOP_DESTINATIONS.map { it.route }
 
+    androidx.compose.runtime.CompositionLocalProvider(
+        com.example.core.designsystem.LocalFirestoreMediaLoader provides container.mediaStorageRepository
+    ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -513,5 +516,6 @@ fun MomentaAppShell(
                 }
             }
         }
+    }
     }
 }

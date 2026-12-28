@@ -330,6 +330,25 @@ class MomentRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    suspend fun updateMomentCover(momentId: String, coverKey: String): Result<Unit> {
+        val path = "moments/$momentId"
+        return try {
+            requireUserId()
+            db.collection("moments").document(momentId).update(
+                mapOf(
+                    "coverKey" to coverKey.take(600),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun toggleResonance(moment: Moment, currentlyResonated: Boolean): Result<Boolean> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
         val path = "moments/${moment.id}/resonances/$uid"

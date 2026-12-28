@@ -177,6 +177,18 @@ service cloud.firestore {
              isValidServerTs(data.createdAt);
     }
 
+    function isValidMomentMedia(data) {
+      return data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
+             data.scope in ['COVER', 'CONTRIBUTION'] &&
+             data.contentType in ['image/jpeg', 'image/webp'] &&
+             data.width is int && data.width > 0 && data.width <= 2048 &&
+             data.height is int && data.height > 0 && data.height <= 2048 &&
+             data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 500000 &&
+             data.base64Data is string && data.base64Data.size() > 0 && data.base64Data.size() <= 700000 &&
+             isValidServerTs(data.createdAt);
+    }
+
     function isValidResonance(data) {
       return data.userId is string && data.userId.size() > 0 && data.userId.size() <= 128 &&
              data.momentId is string && data.momentId.size() > 0 && data.momentId.size() <= 128 &&
@@ -551,6 +563,35 @@ service cloud.firestore {
                          incoming().momentId == existing().momentId &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      }
+
+      // --- Compressed Media Assets (Spark-free alternative to Firebase Storage) ---
+      // Stored in dedicated subcollection documents so main /moments/{id} reads stay tiny.
+      // Read access enforces the EXACT same Mixed Access & bidirectional block rules as the Moment.
+      match /media/{mediaId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && momentExists(momentId) && canViewMomentData(getMoment(momentId));
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(mediaId) &&
+                         momentExists(momentId) &&
+                         getMoment(momentId).lifecycle != 'ARCHIVED' &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().momentId == momentId &&
+                         incoming().keys().hasAll(['ownerId', 'momentId', 'scope', 'contentType', 'width', 'height', 'sizeBytes', 'base64Data', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'momentId', 'scope', 'contentType', 'width', 'height', 'sizeBytes', 'base64Data', 'createdAt']) &&
+                         isValidMomentMedia(incoming()) && (
+                           (incoming().scope == 'COVER' && getMoment(momentId).ownerId == request.auth.uid) ||
+                           (incoming().scope == 'CONTRIBUTION' && canContributeToMoment(getMoment(momentId)))
+                         );
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() &&
+                         isValidId(mediaId) &&
+                         momentExists(momentId) &&
+                         getMoment(momentId).lifecycle != 'ARCHIVED' &&
+                         (existing().ownerId == request.auth.uid || getMoment(momentId).ownerId == request.auth.uid);
       }
 
       // --- Consolidated Immutable Archive Snapshot (Cloud Functions Admin SDK ONLY) ---

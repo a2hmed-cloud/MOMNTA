@@ -2,6 +2,7 @@ import { cert, getApps, initializeApp, type ServiceAccount } from "firebase-admi
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
 import {
   getFirebaseAdminConfig,
+  getSiteUrl,
   isFirebaseAdminConfigured,
   isSafeHttpImageUrl,
   isValidMomentId,
@@ -94,6 +95,63 @@ function getNamedFirestore(): Firestore | null {
   return cachedDb;
 }
 
+function resolvePublicCoverUrl(rawCover: unknown): string | null {
+  if (typeof rawCover !== "string") return null;
+  const trimmed = rawCover.trim();
+  if (trimmed.startsWith("fs-media://")) {
+    const parts = trimmed.slice("fs-media://".length).split("/");
+    if (parts.length === 2 && isValidMomentId(parts[0]) && isValidMomentId(parts[1])) {
+      return `${getSiteUrl()}/api/media/${encodeURIComponent(parts[0])}/${encodeURIComponent(parts[1])}`;
+    }
+    return null;
+  }
+  return isSafeHttpImageUrl(trimmed) ? trimmed : null;
+}
+
+export async function fetchPublicMomentMedia(
+  momentId: string,
+  mediaId: string
+): Promise<
+  | { status: "ok"; contentType: string; bytes: Buffer }
+  | { status: "restricted" }
+  | { status: "not_found" }
+  | { status: "unconfigured" }
+  | { status: "error" }
+> {
+  if (!isValidMomentId(momentId) || !isValidMomentId(mediaId)) {
+    return { status: "not_found" };
+  }
+  const db = getNamedFirestore();
+  if (!db) return { status: "unconfigured" };
+  try {
+    const momentSnap = await db.collection("moments").doc(momentId.trim()).get();
+    if (!momentSnap.exists) return { status: "not_found" };
+    if (momentSnap.data()?.visibility !== "PUBLIC") {
+      return { status: "restricted" };
+    }
+    const mediaSnap = await db
+      .collection("moments")
+      .doc(momentId.trim())
+      .collection("media")
+      .doc(mediaId.trim())
+      .get();
+    if (!mediaSnap.exists) return { status: "not_found" };
+    const media = mediaSnap.data();
+    const contentType = String(media?.contentType ?? "");
+    const base64Data = String(media?.base64Data ?? "");
+    if (!["image/jpeg", "image/webp"].includes(contentType) || !base64Data) {
+      return { status: "not_found" };
+    }
+    const bytes = Buffer.from(base64Data, "base64");
+    if (bytes.byteLength === 0 || bytes.byteLength > 550_000) {
+      return { status: "not_found" };
+    }
+    return { status: "ok", contentType, bytes };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 export async function fetchMomentPreview(momentId: string): Promise<MomentPreviewResult> {
   if (!isValidMomentId(momentId)) {
     return { status: "invalid_id" };
@@ -116,9 +174,9 @@ export async function fetchMomentPreview(momentId: string): Promise<MomentPrevie
       return { status: "restricted" };
     }
 
-    // Never leak Storage URLs belonging to private paths; only allow safe HTTPS URLs.
+    // Never leak Storage URLs belonging to private paths; allow safe HTTPS URLs or PUBLIC fs-media:// docs.
     const rawCover = data.coverKey ?? data.coverUrl ?? null;
-    const coverUrl = isSafeHttpImageUrl(rawCover) ? rawCover : null;
+    const coverUrl = resolvePublicCoverUrl(rawCover);
 
     const tags = Array.isArray(data.tags)
       ? data.tags

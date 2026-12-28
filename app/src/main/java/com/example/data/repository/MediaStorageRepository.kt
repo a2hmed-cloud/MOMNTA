@@ -1,22 +1,34 @@
 package com.example.data.repository
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
-import android.provider.OpenableColumns
+import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.storage.StorageException
-import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.UUID
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
- * Structured error categories for MOMENTA Firebase Storage uploads.
- * Keeps failure diagnostics explicit without exposing tokens, download URLs, or PII.
+ * Structured error categories for MOMENTA media uploads.
+ * Keeps failure diagnostics explicit without exposing tokens, raw data, or PII.
  */
 enum class StorageUploadFailureReason {
     UNAUTHENTICATED,
@@ -37,6 +49,28 @@ class StorageUploadException(
     cause: Throwable? = null
 ) : IllegalStateException(userMessage, cause)
 
+data class FirestoreMediaRef(val momentId: String, val mediaId: String)
+
+private val SAFE_MEDIA_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,128}$")
+
+const val FS_MEDIA_SCHEME = "fs-media://"
+
+fun buildFirestoreMediaUri(momentId: String, mediaId: String): String =
+    "$FS_MEDIA_SCHEME$momentId/$mediaId"
+
+fun parseFirestoreMediaUri(raw: String?): FirestoreMediaRef? {
+    if (raw.isNullOrBlank() || !raw.startsWith(FS_MEDIA_SCHEME)) return null
+    val remainder = raw.removePrefix(FS_MEDIA_SCHEME)
+    val parts = remainder.split("/")
+    if (parts.size != 2) return null
+    val momentId = parts[0].trim()
+    val mediaId = parts[1].trim()
+    if (!SAFE_MEDIA_ID_REGEX.matches(momentId) || !SAFE_MEDIA_ID_REGEX.matches(mediaId)) {
+        return null
+    }
+    return FirestoreMediaRef(momentId = momentId, mediaId = mediaId)
+}
+
 internal fun classifyStorageExceptionCode(errorCode: Int, stage: String): Pair<StorageUploadFailureReason, String> {
     return when (errorCode) {
         StorageException.ERROR_BUCKET_NOT_FOUND ->
@@ -50,14 +84,14 @@ internal fun classifyStorageExceptionCode(errorCode: Int, stage: String): Pair<S
                 "Your session expired. Sign in again to upload media."
         StorageException.ERROR_NOT_AUTHORIZED ->
             StorageUploadFailureReason.PERMISSION_DENIED to
-                "Upload blocked by Storage Security Rules. Verify you are signed in and uploading a supported image."
+                "Upload blocked by Security Rules. Verify you are signed in and have permission."
         StorageException.ERROR_OBJECT_NOT_FOUND ->
             if (stage == "download_url") {
                 StorageUploadFailureReason.MISSING_OBJECT to
                     "Upload finished, but the stored object was not found when retrieving its URL. Please retry."
             } else {
                 StorageUploadFailureReason.MISSING_OBJECT to
-                    "Storage object could not be located. Verify bucket configuration and retry."
+                    "Storage object could not be located. Verify configuration and retry."
             }
         StorageException.ERROR_RETRY_LIMIT_EXCEEDED ->
             StorageUploadFailureReason.NETWORK_ERROR to
@@ -77,42 +111,227 @@ internal fun classifyStorageExceptionCode(errorCode: Int, stage: String): Pair<S
 }
 
 /**
- * Real Firebase Storage media repository for MOMENTA.
- * Enforces client-side MIME allowlist, 10 MB file-size limit, owner-scoped object paths,
- * bucket sanity check, explicit error classification, orphaned-upload cleanup, and
- * non-PII diagnostic logging. Server-side enforcement mirrors storage.rules.
+ * Spark-Free (No Blaze / No Credit Card Required) Firestore-backed Media Repository.
+ *
+ * Compresses selected images client-side (EXIF-aware, resized, iterative JPEG <= 420 KB)
+ * and stores them in dedicated subcollection documents `/moments/{momentId}/media/{mediaId}`
+ * so main `/moments/{id}` documents stay lightweight for Pulse scrolling.
+ *
+ * Read & write privacy is enforced directly by MOMENTA's deployed `firestore.rules`
+ * (`canViewMomentData` / `canContributeToMoment` / bidirectional blocks), requiring zero
+ * Cloud Functions or Firebase Storage Blaze billing.
+ *
+ * Backwards-compatible: callers can still swap in a Firebase Storage/CDN backend later
+ * without changing any Compose UI screens.
  */
-class MediaStorageRepository(private val context: Context) {
+class MediaStorageRepository(
+    private val context: Context,
+    private val db: FirebaseFirestore
+) {
     private val auth = Firebase.auth
-    // Use the bucket configured by the exact google-services.json packaged into this APK.
-    // CI injects that file from GOOGLE_SERVICES_JSON_BASE64; hard-coding a second bucket
-    // here can silently send uploads to a different or unprovisioned bucket.
-    private val storage by lazy {
-        FirebaseStorage.getInstance()
+
+    private val memoryCache: LruCache<String, Bitmap> = object : LruCache<String, Bitmap>(MAX_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
+    private val fetchLock = Mutex()
 
     companion object {
-        private const val TAG = "MomentaMediaStorage"
-        const val MAX_UPLOAD_BYTES = 10L * 1024L * 1024L
-        private val ALLOWED_MIME_TYPES = setOf("image/jpeg", "image/png", "image/webp")
+        private const val TAG = "MomentaMediaStore"
+        private const val MAX_CACHE_BYTES = 24 * 1024 * 1024 // 24 MB decoded bitmap cache
+        private const val MAX_RAW_UPLOAD_BYTES = 420 * 1024 // ~560 KB base64 -> safe under 1 MiB doc cap
+        private const val PRIMARY_MAX_DIMENSION = 1024
+        private const val FALLBACK_MAX_DIMENSION = 720
+        private val ALLOWED_SOURCE_MIMES = setOf("image/jpeg", "image/png", "image/webp")
+        private val QUALITY_STEPS = intArrayOf(80, 70, 60, 50, 42, 35)
     }
 
     sealed interface UploadOutcome {
         data class Uploaded(
             val storagePath: String,
             val downloadUrl: String,
-            val contentType: String = ""
+            val contentType: String = "image/jpeg"
         ) : UploadOutcome
     }
 
-    private fun validateAndResolveImage(uri: Uri): Pair<String, String> {
+    private data class CompressedImage(
+        val bytes: ByteArray,
+        val width: Int,
+        val height: Int,
+        val contentType: String = "image/jpeg"
+    )
+
+    suspend fun uploadMomentCover(
+        momentId: String,
+        localUri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<UploadOutcome.Uploaded> = uploadToFirestoreMedia(
+        momentId = momentId,
+        scope = "COVER",
+        localUri = localUri,
+        onProgress = onProgress
+    )
+
+    suspend fun uploadContributionImage(
+        momentId: String,
+        localUri: Uri,
+        onProgress: (Float) -> Unit = {}
+    ): Result<UploadOutcome.Uploaded> = uploadToFirestoreMedia(
+        momentId = momentId,
+        scope = "CONTRIBUTION",
+        localUri = localUri,
+        onProgress = onProgress
+    )
+
+    private suspend fun uploadToFirestoreMedia(
+        momentId: String,
+        scope: String,
+        localUri: Uri,
+        onProgress: (Float) -> Unit
+    ): Result<UploadOutcome.Uploaded> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(
+            StorageUploadException(
+                reason = StorageUploadFailureReason.UNAUTHENTICATED,
+                userMessage = "Sign in required to upload media."
+            )
+        )
+        val safeMomentId = momentId.trim()
+        if (!SAFE_MEDIA_ID_REGEX.matches(safeMomentId)) {
+            return Result.failure(
+                StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Invalid Moment ID for media upload."
+                )
+            )
+        }
+
+        return try {
+            onProgress(0.15f)
+            val compressed = withContext(Dispatchers.IO) {
+                compressImage(localUri)
+            }
+            onProgress(0.55f)
+
+            val base64Data = Base64.encodeToString(compressed.bytes, Base64.NO_WRAP)
+            if (base64Data.length > 700_000) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Compressed image is still too large. Please choose a smaller photo."
+                )
+            }
+
+            val mediaId = UUID.randomUUID().toString().replace("-", "").take(28)
+            val docRef = db.collection("moments")
+                .document(safeMomentId)
+                .collection("media")
+                .document(mediaId)
+
+            val payload = mapOf(
+                "ownerId" to uid,
+                "momentId" to safeMomentId,
+                "scope" to scope,
+                "contentType" to compressed.contentType,
+                "width" to compressed.width,
+                "height" to compressed.height,
+                "sizeBytes" to compressed.bytes.size,
+                "base64Data" to base64Data,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+
+            docRef.set(payload).await()
+
+            val fsUri = buildFirestoreMediaUri(safeMomentId, mediaId)
+            // Warm in-memory LRU cache immediately so the newly posted image renders instantaneously
+            runCatching {
+                BitmapFactory.decodeByteArray(compressed.bytes, 0, compressed.bytes.size)?.let { bmp ->
+                    memoryCache.put(fsUri, bmp)
+                }
+            }
+            onProgress(1f)
+
+            Result.success(
+                UploadOutcome.Uploaded(
+                    storagePath = "moments/$safeMomentId/media/$mediaId",
+                    downloadUrl = fsUri,
+                    contentType = compressed.contentType
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: StorageUploadException) {
+            Log.w(TAG, "Media upload failed scope=$scope reason=${e.reason}")
+            Result.failure(e)
+        } catch (e: SecurityException) {
+            val wrapped = StorageUploadException(
+                reason = StorageUploadFailureReason.PERMISSION_DENIED,
+                userMessage = "Selected photo is no longer accessible. Please choose it again.",
+                cause = e
+            )
+            Log.w(TAG, "Media upload failed scope=$scope reason=${wrapped.reason}")
+            Result.failure(wrapped)
+        } catch (e: IOException) {
+            val wrapped = StorageUploadException(
+                reason = StorageUploadFailureReason.NETWORK_ERROR,
+                userMessage = "Could not read or upload the image. Please check your connection and retry.",
+                cause = e
+            )
+            Log.w(TAG, "Media upload failed scope=$scope reason=${wrapped.reason}")
+            Result.failure(wrapped)
+        } catch (e: Exception) {
+            val wrapped = StorageUploadException(
+                reason = StorageUploadFailureReason.UPLOAD_FAILED,
+                userMessage = e.localizedMessage?.takeIf { it.isNotBlank() }
+                    ?: "Image could not be saved. Verify your connection and try again.",
+                cause = e
+            )
+            Log.w(TAG, "Media upload failed scope=$scope reason=${wrapped.reason}")
+            Result.failure(wrapped)
+        }
+    }
+
+    /**
+     * Fetches and decodes a `fs-media://{momentId}/{mediaId}` image from Firestore,
+     * caching the decoded Bitmap in memory to avoid repeated document reads while scrolling.
+     */
+    suspend fun loadMediaBitmap(fsUri: String): Bitmap? {
+        memoryCache.get(fsUri)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+        val ref = parseFirestoreMediaUri(fsUri) ?: return null
+        return fetchLock.withLock {
+            memoryCache.get(fsUri)?.let { cached ->
+                if (!cached.isRecycled) return@withLock cached
+            }
+            try {
+                val snap = db.collection("moments")
+                    .document(ref.momentId)
+                    .collection("media")
+                    .document(ref.mediaId)
+                    .get()
+                    .await()
+                if (!snap.exists()) return@withLock null
+                val b64 = snap.getString("base64Data") ?: return@withLock null
+                val bitmap = withContext(Dispatchers.Default) {
+                    val raw = Base64.decode(b64, Base64.DEFAULT)
+                    BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                } ?: return@withLock null
+                memoryCache.put(fsUri, bitmap)
+                bitmap
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    private fun compressImage(uri: Uri): CompressedImage {
         val resolver = context.contentResolver
         val mime = try {
             resolver.getType(uri)?.lowercase()
         } catch (e: SecurityException) {
             throw StorageUploadException(
                 reason = StorageUploadFailureReason.PERMISSION_DENIED,
-                userMessage = "Selected photo is no longer accessible. Please choose it again.",
+                userMessage = "Selected photo permission expired. Please choose it again.",
                 cause = e
             )
         } ?: throw StorageUploadException(
@@ -120,224 +339,114 @@ class MediaStorageRepository(private val context: Context) {
             userMessage = "Could not detect image type. Choose a JPG, PNG, or WebP file."
         )
 
-        if (mime !in ALLOWED_MIME_TYPES) {
+        if (mime !in ALLOWED_SOURCE_MIMES) {
             throw StorageUploadException(
                 reason = StorageUploadFailureReason.INVALID_IMAGE,
                 userMessage = "Unsupported image format ($mime). Use JPG, PNG, or WebP."
             )
         }
 
-        val size = queryFileSize(uri)
-        if (size != null && size <= 0L) {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, bounds)
+        } ?: throw StorageUploadException(
+            reason = StorageUploadFailureReason.INVALID_IMAGE,
+            userMessage = "Unable to open the selected image."
+        )
+
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw StorageUploadException(
                 reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Selected image appears to be empty."
-            )
-        }
-        if (size != null && size > MAX_UPLOAD_BYTES) {
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Image exceeds the 10 MB limit."
+                userMessage = "Selected file is not a valid image."
             )
         }
 
-        val ext = when (mime) {
-            "image/png" -> "png"
-            "image/webp" -> "webp"
-            else -> "jpg"
+        val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, PRIMARY_MAX_DIMENSION)
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        return mime to ext
-    }
-
-    private fun queryFileSize(uri: Uri): Long? {
-        return try {
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (idx >= 0 && !cursor.isNull(idx)) cursor.getLong(idx) else null
-                } else null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    suspend fun uploadMomentCover(
-        localUri: Uri,
-        onProgress: (Float) -> Unit = {}
-    ): Result<UploadOutcome.Uploaded> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(
-            StorageUploadException(
-                reason = StorageUploadFailureReason.UNAUTHENTICATED,
-                userMessage = "Sign in required to upload media."
-            )
+        val decoded = resolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream, null, decodeOpts)
+        } ?: throw StorageUploadException(
+            reason = StorageUploadFailureReason.INVALID_IMAGE,
+            userMessage = "Unable to decode the selected image."
         )
-        return try {
-            val (mime, ext) = validateAndResolveImage(localUri)
-            val objectPath = "users/$uid/covers/${UUID.randomUUID().toString().replace("-", "")}.$ext"
-            uploadToPath(localUri, objectPath, mime, scopeLabel = "moment_cover", onProgress = onProgress)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
 
-    suspend fun uploadContributionImage(
-        momentId: String,
-        localUri: Uri,
-        onProgress: (Float) -> Unit = {}
-    ): Result<UploadOutcome.Uploaded> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(
-            StorageUploadException(
-                reason = StorageUploadFailureReason.UNAUTHENTICATED,
-                userMessage = "Sign in required to upload media."
-            )
-        )
-        return try {
-            val (mime, ext) = validateAndResolveImage(localUri)
-            val safeMomentId = momentId.replace(Regex("[^a-zA-Z0-9_-]"), "").take(80)
-            if (safeMomentId.isEmpty()) {
-                throw StorageUploadException(
-                    reason = StorageUploadFailureReason.INVALID_IMAGE,
-                    userMessage = "Invalid Moment ID."
-                )
-            }
-            val objectPath = "moments/$safeMomentId/media/${uid}_${UUID.randomUUID().toString().replace("-", "")}.$ext"
-            uploadToPath(localUri, objectPath, mime, scopeLabel = "moment_media", onProgress = onProgress)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
+        val rotationDegrees = readExifRotation(uri)
+        val oriented = rotateIfNeeded(decoded, rotationDegrees)
 
-    private suspend fun uploadToPath(
-        localUri: Uri,
-        objectPath: String,
-        mimeType: String,
-        scopeLabel: String,
-        onProgress: (Float) -> Unit
-    ): Result<UploadOutcome.Uploaded> {
-        val storageRef = try {
-            val rootRef = storage.reference
-            if (rootRef.bucket.isBlank()) {
-                throw StorageUploadException(
-                    reason = StorageUploadFailureReason.MISSING_BUCKET,
-                    userMessage = "Firebase Storage bucket is not configured."
-                )
-            }
-            rootRef.child(objectPath)
-        } catch (e: StorageUploadException) {
-            logDiagnostic(scopeLabel, "bucket_check", e.reason, null, null)
-            return Result.failure(e)
-        } catch (e: Exception) {
-            val err = StorageUploadException(
-                reason = StorageUploadFailureReason.MISSING_BUCKET,
-                userMessage = "Unable to initialize Firebase Storage. Check app configuration.",
-                cause = e
-            )
-            logDiagnostic(scopeLabel, "bucket_check", err.reason, null, null)
-            return Result.failure(err)
-        }
-
-        val metadata = StorageMetadata.Builder()
-            .setContentType(mimeType)
-            .setCustomMetadata("ownerUid", auth.currentUser?.uid.orEmpty())
-            .build()
-
-        var uploadCompleted = false
-        return try {
-            val task = storageRef.putFile(localUri, metadata)
-            task.addOnProgressListener { snap ->
-                if (snap.totalByteCount > 0L) {
-                    val fraction = snap.bytesTransferred.toFloat() / snap.totalByteCount.toFloat()
-                    onProgress(fraction.coerceIn(0f, 1f))
+        try {
+            val attempts = listOf(PRIMARY_MAX_DIMENSION, FALLBACK_MAX_DIMENSION)
+            for (maxEdge in attempts) {
+                val scaled = scaleToMaxEdge(oriented, maxEdge)
+                try {
+                    for (quality in QUALITY_STEPS) {
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        val bytes = out.toByteArray()
+                        if (bytes.size in 1..MAX_RAW_UPLOAD_BYTES) {
+                            return CompressedImage(
+                                bytes = bytes,
+                                width = scaled.width,
+                                height = scaled.height,
+                                contentType = "image/jpeg"
+                            )
+                        }
+                    }
+                } finally {
+                    if (scaled !== oriented && !scaled.isRecycled) {
+                        scaled.recycle()
+                    }
                 }
             }
-            task.await()
-            uploadCompleted = true
-
-            val url = try {
-                storageRef.downloadUrl.await().toString()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Prevent orphaned objects when URL lookup fails after a successful upload
-                runCatching { storageRef.delete().await() }
-                throw wrapException(e, stage = "download_url")
-            }
-
-            onProgress(1f)
-            Result.success(
-                UploadOutcome.Uploaded(
-                    storagePath = objectPath,
-                    downloadUrl = url,
-                    contentType = mimeType
-                )
+            throw StorageUploadException(
+                reason = StorageUploadFailureReason.INVALID_IMAGE,
+                userMessage = "Image could not be compressed small enough for free Firestore storage. Try another photo."
             )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            val stage = if (uploadCompleted) "download_url" else "put_file"
-            val wrapped = e as? StorageUploadException ?: wrapException(e, stage = stage)
-            logDiagnostic(
-                scopeLabel = scopeLabel,
-                stage = stage,
-                reason = wrapped.reason,
-                storageErrorCode = wrapped.storageErrorCode,
-                httpStatusCode = wrapped.httpStatusCode
-            )
-            Result.failure(wrapped)
+        } finally {
+            if (!oriented.isRecycled) oriented.recycle()
+            if (decoded !== oriented && !decoded.isRecycled) decoded.recycle()
         }
     }
 
-    private fun wrapException(e: Exception, stage: String): StorageUploadException {
-        return when (e) {
-            is StorageUploadException -> e
-            is StorageException -> {
-                val (reason, msg) = classifyStorageExceptionCode(e.errorCode, stage)
-                StorageUploadException(
-                    reason = reason,
-                    storageErrorCode = e.errorCode,
-                    httpStatusCode = e.httpResultCode,
-                    userMessage = msg,
-                    cause = e
-                )
-            }
-            is SecurityException -> StorageUploadException(
-                reason = StorageUploadFailureReason.PERMISSION_DENIED,
-                userMessage = "Selected photo permission expired. Please choose the image again.",
-                cause = e
-            )
-            is IOException -> StorageUploadException(
-                reason = StorageUploadFailureReason.NETWORK_ERROR,
-                userMessage = "Network or file read error during upload. Check connection and retry.",
-                cause = e
-            )
-            else -> StorageUploadException(
-                reason = if (stage == "download_url") {
-                    StorageUploadFailureReason.DOWNLOAD_URL_FAILED
-                } else {
-                    StorageUploadFailureReason.UPLOAD_FAILED
-                },
-                userMessage = "Media upload unavailable. Verify Firebase Storage is enabled and retry.",
-                cause = e
-            )
+    private fun readExifRotation(uri: Uri): Float {
+        return try {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val exif = ExifInterface(stream)
+                when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                    ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                    ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                    else -> 0f
+                }
+            } ?: 0f
+        } catch (_: Exception) {
+            0f
         }
     }
 
-    private fun logDiagnostic(
-        scopeLabel: String,
-        stage: String,
-        reason: StorageUploadFailureReason,
-        storageErrorCode: Int?,
-        httpStatusCode: Int?
-    ) {
-        // Safe structured diagnostic log: never includes tokens, download URLs, URIs, or PII.
-        Log.w(
-            TAG,
-            "Upload failure scope=$scopeLabel stage=$stage reason=$reason storageCode=${storageErrorCode ?: "none"} http=${httpStatusCode ?: "none"}"
-        )
+    private fun rotateIfNeeded(bitmap: Bitmap, degrees: Float): Bitmap {
+        if (degrees == 0f) return bitmap
+        val matrix = Matrix().apply { postRotate(degrees) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    private fun scaleToMaxEdge(bitmap: Bitmap, maxEdge: Int): Bitmap {
+        val largest = max(bitmap.width, bitmap.height)
+        if (largest <= maxEdge) return bitmap
+        val ratio = maxEdge.toFloat() / largest.toFloat()
+        val targetW = (bitmap.width * ratio).roundToInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * ratio).roundToInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+    }
+
+    private fun calculateInSampleSize(width: Int, height: Int, targetMaxEdge: Int): Int {
+        var inSampleSize = 1
+        val largest = max(width, height)
+        while ((largest / inSampleSize) > targetMaxEdge * 2) {
+            inSampleSize *= 2
+        }
+        return inSampleSize
     }
 }

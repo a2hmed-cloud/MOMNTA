@@ -127,4 +127,16 @@ class MomentaCoreDomainTest {
             classifyStorageExceptionCode(StorageException.ERROR_UNKNOWN, "download_url").first
         )
     }
+
+    @Test
+    fun firestoreMediaUriBuildsAndValidatesStrictly() {
+        val uri = com.example.data.repository.buildFirestoreMediaUri("moment_1", "media_abc")
+        assertEquals("fs-media://moment_1/media_abc", uri)
+        val parsed = com.example.data.repository.parseFirestoreMediaUri(uri)
+        assertEquals("moment_1", parsed?.momentId)
+        assertEquals("media_abc", parsed?.mediaId)
+        assertNull(com.example.data.repository.parseFirestoreMediaUri("https://example.com/a.jpg"))
+        assertNull(com.example.data.repository.parseFirestoreMediaUri("fs-media://../evil/media"))
+        assertNull(com.example.data.repository.parseFirestoreMediaUri("fs-media://onlyone"))
+    }
 }

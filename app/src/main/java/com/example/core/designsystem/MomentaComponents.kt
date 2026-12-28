@@ -1,6 +1,7 @@
 package com.example.core.designsystem
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -49,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -86,6 +88,8 @@ fun MomentaBrandMark(
     )
 }
 
+val LocalFirestoreMediaLoader = androidx.compose.runtime.compositionLocalOf<com.example.data.repository.MediaStorageRepository?> { null }
+
 @Composable
 fun EditorialCoverImage(
     coverKey: String,
@@ -93,18 +97,49 @@ fun EditorialCoverImage(
     modifier: Modifier = Modifier,
     aspectRatio: Float = 16f / 9f
 ) {
+    val fallbackRes = when (coverKey) {
+        "gathering" -> R.drawable.img_moment_gathering
+        "journal" -> R.drawable.img_moment_journal
+        "hero" -> R.drawable.img_welcome_hero
+        else -> R.drawable.img_moment_studio
+    }
+
+    if (coverKey.startsWith(com.example.data.repository.FS_MEDIA_SCHEME)) {
+        val loader = LocalFirestoreMediaLoader.current
+        val bitmapState = androidx.compose.runtime.produceState<android.graphics.Bitmap?>(
+            initialValue = null,
+            key1 = coverKey,
+            key2 = loader
+        ) {
+            value = loader?.loadMediaBitmap(coverKey)
+        }
+        val bmp = bitmapState.value
+        if (bmp != null && !bmp.isRecycled) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = modifier
+                    .fillMaxWidth()
+                    .aspectRatio(aspectRatio)
+            )
+        } else {
+            Box(
+                modifier = modifier
+                    .fillMaxWidth()
+                    .aspectRatio(aspectRatio)
+                    .background(WarmElevatedSurface)
+            )
+        }
+        return
+    }
+
     val model: Any = when {
         coverKey == "studio" -> R.drawable.img_moment_studio
         coverKey == "gathering" -> R.drawable.img_moment_gathering
         coverKey == "journal" -> R.drawable.img_moment_journal
         coverKey == "hero" -> R.drawable.img_welcome_hero
         coverKey.startsWith("content://") || coverKey.startsWith("http") -> coverKey
-        else -> R.drawable.img_moment_studio
-    }
-    val fallbackRes = when (coverKey) {
-        "gathering" -> R.drawable.img_moment_gathering
-        "journal" -> R.drawable.img_moment_journal
-        "hero" -> R.drawable.img_welcome_hero
         else -> R.drawable.img_moment_studio
     }
     val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null

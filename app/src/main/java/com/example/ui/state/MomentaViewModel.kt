@@ -242,17 +242,8 @@ class MomentaViewModel(
         val displayName = prof?.displayName?.ifBlank { "Member" } ?: "Member"
         val pseudonym = prof?.pseudonym.orEmpty()
         viewModelScope.launch {
-            val resolvedCover = if (coverKey.startsWith("content://")) {
-                val upload = container.mediaStorageRepository.uploadMomentCover(android.net.Uri.parse(coverKey))
-                val uploaded = upload.getOrElse { err ->
-                    _feedbackMessage.value = err.localizedMessage
-                        ?: "Cover upload unavailable. Choose an editorial preset or enable Firebase Storage."
-                    return@launch
-                }
-                uploaded.downloadUrl
-            } else {
-                coverKey
-            }
+            val hasLocalCover = coverKey.startsWith("content://")
+            val initialCover = if (hasLocalCover) "studio" else coverKey
 
             val res = container.momentRepository.createMoment(
                 ownerDisplayName = displayName,
@@ -264,10 +255,22 @@ class MomentaViewModel(
                 visibility = visibility,
                 participation = participation,
                 tags = tags,
-                coverKey = resolvedCover,
+                coverKey = initialCover,
                 originMoment = originMoment
             )
             res.onSuccess { id ->
+                if (hasLocalCover) {
+                    val upload = container.mediaStorageRepository.uploadMomentCover(
+                        momentId = id,
+                        localUri = android.net.Uri.parse(coverKey)
+                    )
+                    upload.onSuccess { uploaded ->
+                        container.momentRepository.updateMomentCover(id, uploaded.downloadUrl)
+                    }.onFailure { err ->
+                        _feedbackMessage.value = err.localizedMessage
+                            ?: "Moment created with default cover — photo could not be saved."
+                    }
+                }
                 clearAiSuggestion()
                 onCreated(id)
             }.onFailure {
