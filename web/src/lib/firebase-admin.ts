@@ -1,5 +1,7 @@
-import { cert, getApps, initializeApp, type ServiceAccount } from "firebase-admin/app";
+import { cert, getApps, initializeApp, type App, type ServiceAccount } from "firebase-admin/app";
+import { getAuth, type Auth } from "firebase-admin/auth";
 import { getFirestore, type Firestore } from "firebase-admin/firestore";
+import { getMessaging, type Messaging } from "firebase-admin/messaging";
 import {
   getFirebaseAdminConfig,
   getSiteUrl,
@@ -9,13 +11,14 @@ import {
 } from "./config";
 
 /**
- * Strictly SERVER-ONLY Firebase Admin SDK access for public Moment previews.
+ * Strictly SERVER-ONLY Firebase Admin SDK access for public Moment previews
+ * and authenticated FCM notification dispatching.
  * Targets MOMENTA's named Firestore database.
  *
  * SECURITY INVARIANT:
  * Non-public Moments (CONNECTIONS, INVITE_ONLY, PRIVATE) MUST return
  * `{ status: "restricted" }` with ZERO content fields so no sensitive data
- * can ever enter SSR HTML, RSC payloads, Open Graph tags, or Twitter cards.
+ * can ever enter SSR HTML, RSC payloads, Open Graph tags, Twitter cards, or lockscreen pushes.
  */
 
 export interface PublicMomentPreview {
@@ -40,25 +43,46 @@ export type MomentPreviewResult =
   | { status: "unconfigured" }
   | { status: "error" };
 
+let cachedApp: App | null = null;
 let cachedDb: Firestore | null = null;
+let cachedAuth: Auth | null = null;
+let cachedMessaging: Messaging | null = null;
+
+function parseServiceAccountFromJson(rawJson: string, fallbackProjectId: string): ServiceAccount | null {
+  try {
+    const parsed = JSON.parse(rawJson) as {
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+    };
+    if (parsed.client_email && parsed.private_key) {
+      return {
+        projectId: parsed.project_id || fallbackProjectId,
+        clientEmail: parsed.client_email,
+        privateKey: parsed.private_key.replace(/\\n/g, "\n"),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function parseServiceAccount(): ServiceAccount | null {
   const cfg = getFirebaseAdminConfig();
+  if (cfg.serviceAccountJson) {
+    const parsed = parseServiceAccountFromJson(cfg.serviceAccountJson, cfg.projectId);
+    if (parsed) return parsed;
+  }
   if (cfg.serviceAccountBase64) {
+    if (cfg.serviceAccountBase64.startsWith("{")) {
+      const parsed = parseServiceAccountFromJson(cfg.serviceAccountBase64, cfg.projectId);
+      if (parsed) return parsed;
+    }
     try {
       const json = Buffer.from(cfg.serviceAccountBase64, "base64").toString("utf8");
-      const parsed = JSON.parse(json) as {
-        project_id?: string;
-        client_email?: string;
-        private_key?: string;
-      };
-      if (parsed.client_email && parsed.private_key) {
-        return {
-          projectId: parsed.project_id || cfg.projectId,
-          clientEmail: parsed.client_email,
-          privateKey: parsed.private_key.replace(/\\n/g, "\n"),
-        };
-      }
+      const parsed = parseServiceAccountFromJson(json, cfg.projectId);
+      if (parsed) return parsed;
     } catch {
       return null;
     }
@@ -73,8 +97,8 @@ function parseServiceAccount(): ServiceAccount | null {
   return null;
 }
 
-function getNamedFirestore(): Firestore | null {
-  if (cachedDb) return cachedDb;
+function getAdminApp(): App | null {
+  if (cachedApp) return cachedApp;
   if (!isFirebaseAdminConfigured()) return null;
 
   const cfg = getFirebaseAdminConfig();
@@ -91,8 +115,33 @@ function getNamedFirestore(): Firestore | null {
     })();
 
   if (!app) return null;
+  cachedApp = app;
+  return cachedApp;
+}
+
+export function getNamedFirestore(): Firestore | null {
+  if (cachedDb) return cachedDb;
+  const app = getAdminApp();
+  if (!app) return null;
+  const cfg = getFirebaseAdminConfig();
   cachedDb = getFirestore(app, cfg.databaseId);
   return cachedDb;
+}
+
+export function getAdminAuth(): Auth | null {
+  if (cachedAuth) return cachedAuth;
+  const app = getAdminApp();
+  if (!app) return null;
+  cachedAuth = getAuth(app);
+  return cachedAuth;
+}
+
+export function getAdminMessaging(): Messaging | null {
+  if (cachedMessaging) return cachedMessaging;
+  const app = getAdminApp();
+  if (!app) return null;
+  cachedMessaging = getMessaging(app);
+  return cachedMessaging;
 }
 
 function resolvePublicCoverUrl(rawCover: unknown): string | null {

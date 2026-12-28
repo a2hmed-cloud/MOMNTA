@@ -76,7 +76,7 @@ class MomentaCoreDomainTest {
 
     @Test
     fun deepLinkParserSupportsCustomSchemeAndVerifiedHttpsHost() {
-        val expectedHost = "momenta-gateway.vercel.app"
+        val expectedHost = "momnta.vercel.app"
         assertEquals(
             "m_123",
             extractMomentIdFromDeepLinkUri("momenta", "moment", listOf("m_123"), expectedHost)
@@ -95,8 +95,20 @@ class MomentaCoreDomainTest {
             extractMomentIdFromDeepLinkUri("https", expectedHost, listOf("moment", "../secret"), expectedHost)
         )
         assertEquals(
-            "https://momenta-gateway.vercel.app/moment/m_abc-9",
-            buildMomentShareUrl("m_abc-9", "https://momenta-gateway.vercel.app/")
+            "https://momnta.vercel.app/moment/m_abc-9",
+            buildMomentShareUrl("m_abc-9", "https://momnta.vercel.app/")
+        )
+        assertEquals(
+            "https://momnta.vercel.app/moment/m_abc-9",
+            buildMomentShareUrl("m_abc-9", "https://gen-lang-client-0450423666.web.app")
+        )
+        assertEquals(
+            "https://momnta.vercel.app/moment/m_abc-9",
+            buildMomentShareUrl("m_abc-9", "http://insecure.example.com")
+        )
+        assertEquals(
+            "https://momnta.vercel.app/moment/m_abc-9",
+            buildMomentShareUrl("m_abc-9", "")
         )
     }
 

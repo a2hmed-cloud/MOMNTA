@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,12 +47,14 @@ import androidx.core.content.ContextCompat
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.MomentaColors
+import com.example.core.firebase.FcmTokenManager
 import com.example.domain.notifications.InterestSignalRecord
 import com.example.domain.notifications.NotificationCategory
 import com.example.domain.notifications.NotificationFrequency
 import com.example.domain.notifications.NotificationIntelligenceEngine
 import com.example.domain.notifications.NotificationPreferences
 import com.example.domain.notifications.NotificationPriorityLevel
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,9 +68,14 @@ fun NotificationPreferencesScreen(
     val palette = MomentaColors.current
     var prefs by remember(initialPrefs) { mutableStateOf(initialPrefs) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        if (granted) {
+            scope.launch { FcmTokenManager.syncCurrentToken(context.applicationContext) }
+        }
+    }
 
     fun ensurePushPermissionIfNeeded(enable: Boolean) {
         if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&

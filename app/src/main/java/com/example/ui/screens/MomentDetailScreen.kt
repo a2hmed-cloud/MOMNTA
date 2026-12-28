@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -144,6 +148,8 @@ fun MomentDetailScreen(
     var showEditMomentDialog by remember { mutableStateOf(false) }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
     var isDeletingMoment by remember { mutableStateOf(false) }
+    var showShareSheetDialog by remember { mutableStateOf(false) }
+    var linkCopiedJustNow by remember { mutableStateOf(false) }
     var showShareToChatDialog by remember { mutableStateOf(false) }
     var editingContribution by remember { mutableStateOf<Contribution?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
@@ -225,24 +231,14 @@ fun MomentDetailScreen(
                                 )
                             }
                         }
-                        IconButton(onClick = {
-                            val smartUrl = com.example.core.common.buildMomentShareUrl(
-                                momentId = moment.id,
-                                baseUrl = com.example.BuildConfig.APP_LINKS_BASE_URL
-                            )
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "${moment.title}\n${moment.purpose.ifBlank { moment.description.take(120) }}\n$smartUrl"
-                                )
-                            }
-                            launchSafeIntent(
-                                context = context.findBaseActivityContext(),
-                                intent = Intent.createChooser(shareIntent, "Share Moment")
-                            )
-                        }) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share link", tint = palette.secondaryText)
+                        IconButton(
+                            onClick = {
+                                linkCopiedJustNow = false
+                                showShareSheetDialog = true
+                            },
+                            modifier = Modifier.testTag("detail_share_btn")
+                        ) {
+                            Icon(Icons.Outlined.Share, contentDescription = "Share Moment", tint = palette.secondaryText)
                         }
                         IconButton(onClick = { showReportDialog = true }) {
                             Icon(Icons.Outlined.Flag, contentDescription = "Report", tint = palette.secondaryText)
@@ -760,6 +756,145 @@ fun MomentDetailScreen(
             data = data,
             isArabic = isArabic,
             onDismiss = { viewerData = null }
+        )
+    }
+
+    if (showShareSheetDialog && moment != null) {
+        val smartUrl = remember(moment.id) {
+            com.example.core.common.buildMomentShareUrl(
+                momentId = moment.id,
+                baseUrl = com.example.BuildConfig.APP_LINKS_BASE_URL
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showShareSheetDialog = false },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = if (isArabic) "مشاركة اللحظة" else "Share Moment",
+                    color = palette.primaryText
+                )
+            },
+            text = {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.testTag("share_moment_dialog")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = palette.elevatedSurface,
+                        border = BorderStroke(1.dp, palette.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("share_moment_preview_card")
+                    ) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Text(
+                                text = "${moment.momentTypeEnum.label(isArabic)} · ${moment.ownerDisplayName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.neutralAccent
+                            )
+                            Text(
+                                text = moment.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = palette.primaryText,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Link,
+                                    contentDescription = null,
+                                    tint = palette.mutedPurple,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = smartUrl,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.mutedPurple,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("share_moment_canonical_url")
+                                )
+                            }
+                            if (moment.visibilityEnum != MomentVisibility.PUBLIC) {
+                                Text(
+                                    text = if (isArabic) {
+                                        "لحظة مقيدة الخصوصية — لن يظهر محتواها للزوار غير المخولين."
+                                    } else {
+                                        "Restricted visibility — preview stays private unless opened with access in MOMENTA."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = palette.secondaryText
+                                )
+                            }
+                        }
+                    }
+
+                    EditorialSecondaryButton(
+                        text = when {
+                            linkCopiedJustNow && isArabic -> "تم نسخ الرابط"
+                            linkCopiedJustNow -> "Link copied"
+                            isArabic -> "نسخ الرابط"
+                            else -> "Copy link"
+                        },
+                        onClick = {
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            clipboard?.setPrimaryClip(ClipData.newPlainText("MOMENTA", smartUrl))
+                            linkCopiedJustNow = true
+                            Toast.makeText(
+                                context,
+                                if (isArabic) "تم نسخ رابط اللحظة" else "Moment link copied",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        testTag = "copy_moment_link_btn",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    EditorialPrimaryButton(
+                        text = if (isArabic) "مشاركة عبر تطبيق آخر" else "Share via Android…",
+                        onClick = {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    Intent.EXTRA_TEXT,
+                                    "${moment.title}\n${moment.purpose.ifBlank { moment.description.take(120) }}\n$smartUrl"
+                                )
+                            }
+                            showShareSheetDialog = false
+                            launchSafeIntent(
+                                context = context.findBaseActivityContext(),
+                                intent = Intent.createChooser(shareIntent, "Share Moment")
+                            )
+                        },
+                        testTag = "share_moment_external_btn"
+                    )
+
+                    if (moment.visibilityEnum != MomentVisibility.PRIVATE && conversations.isNotEmpty()) {
+                        EditorialSecondaryButton(
+                            text = if (isArabic) "إرسال في محادثة داخل التطبيق" else "Send to MOMENTA chat",
+                            onClick = {
+                                showShareSheetDialog = false
+                                showShareToChatDialog = true
+                            },
+                            testTag = "share_moment_in_chat_option",
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showShareSheetDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = palette.secondaryText)
+                }
+            }
         )
     }
 

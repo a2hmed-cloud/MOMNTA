@@ -395,14 +395,28 @@ export const onNotificationCreated = onDocumentCreated(
   },
   async (event) => {
     const userId = event.params.userId;
+    const notifRef = event.data?.ref;
     const notif = event.data?.data();
-    if (!notif || !isValidId(userId)) return;
+    if (!notif || !notifRef || !isValidId(userId)) return;
+
+    // Skip if already dispatched via the Vercel Spark push gateway.
+    if (notif.pushDispatchedAt) {
+      return;
+    }
+
+    // Never push notifications triggered by the recipient's own action.
+    if (typeof notif.actorId === "string" && notif.actorId === userId) {
+      return;
+    }
 
     const [privSnap, prefsSnap] = await Promise.all([
       db.collection("users").doc(userId).collection("private").doc("info").get(),
       db.collection("users").doc(userId).collection("private").doc("notificationPrefs").get(),
     ]);
     if (privSnap.exists && privSnap.data()?.notificationsEnabled === false) {
+      console.info("FCM push skipped: recipient disabled notifications", {
+        kind: String(notif.kind ?? ""),
+      });
       return;
     }
 
@@ -413,6 +427,10 @@ export const onNotificationCreated = onDocumentCreated(
       prefs: prefsSnap.exists ? prefsSnap.data() : null,
     });
     if (!policy.shouldSendPush) {
+      console.info("FCM push suppressed by delivery policy", {
+        kind: String(notif.kind ?? ""),
+        reason: policy.reason,
+      });
       return;
     }
 
@@ -421,7 +439,12 @@ export const onNotificationCreated = onDocumentCreated(
       .doc(userId)
       .collection("fcmTokens")
       .get();
-    if (tokenSnap.empty) return;
+    if (tokenSnap.empty) {
+      console.info("FCM push skipped: no registered device tokens", {
+        kind: String(notif.kind ?? ""),
+      });
+      return;
+    }
 
     // Fail-closed privacy check: assume non-public unless target Moment is confirmed PUBLIC
     const targetId = typeof notif.targetId === "string" ? notif.targetId.trim() : "";
@@ -436,9 +459,18 @@ export const onNotificationCreated = onDocumentCreated(
       isPublicTarget = mSnap.exists && mSnap.data()?.visibility === "PUBLIC";
     }
 
-    const tokens = tokenSnap.docs
-      .map((d) => String(d.data().token ?? ""))
-      .filter((t) => t.length > 0);
+    const tokenDocRefs = new Map<string, FirebaseFirestore.DocumentReference[]>();
+    for (const docSnap of tokenSnap.docs) {
+      const tok = String(docSnap.data().token ?? "").trim();
+      if (!tok) continue;
+      const existingRefs = tokenDocRefs.get(tok);
+      if (existingRefs) {
+        existingRefs.push(docSnap.ref);
+      } else {
+        tokenDocRefs.set(tok, [docSnap.ref]);
+      }
+    }
+    const tokens = Array.from(tokenDocRefs.keys());
     if (tokens.length === 0) return;
 
     const basePayload = buildSafeNotificationPayload({
@@ -453,6 +485,22 @@ export const onNotificationCreated = onDocumentCreated(
       ...basePayload,
       groupKey,
     };
+
+    const claimed = await db.runTransaction(async (tx) => {
+      const fresh = await tx.get(notifRef);
+      if (!fresh.exists || fresh.data()?.pushDispatchedAt) return false;
+      tx.update(notifRef, {
+        pushDispatchedAt: FieldValue.serverTimestamp(),
+        pushChannel: "CLOUD_FUNCTION",
+      });
+      return true;
+    });
+    if (!claimed) {
+      console.info("FCM push skipped: already dispatched by gateway", {
+        kind: String(notif.kind ?? ""),
+      });
+      return;
+    }
 
     const response = await getMessaging().sendEachForMulticast({
       tokens,
@@ -480,7 +528,7 @@ export const onNotificationCreated = onDocumentCreated(
       failureCount: response.failureCount,
     });
 
-    // Clean up invalid registration tokens
+    // Clean up invalid registration tokens across any duplicate docs
     const deletePromises: Promise<unknown>[] = [];
     response.responses.forEach((res, idx) => {
       const code = res.error?.code;
@@ -491,7 +539,10 @@ export const onNotificationCreated = onDocumentCreated(
         code === "messaging/invalid-registration-token" ||
         code === "messaging/registration-token-not-registered"
       ) {
-        deletePromises.push(tokenSnap.docs[idx].ref.delete());
+        const refs = tokenDocRefs.get(tokens[idx]) ?? [];
+        for (const ref of refs) {
+          deletePromises.push(ref.delete());
+        }
       }
     });
     await Promise.all(deletePromises);

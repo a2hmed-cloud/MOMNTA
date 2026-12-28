@@ -132,11 +132,15 @@ fun onGoogleSignInClicked(
 fun signOutUser(
     credentialManager: CredentialManager,
     scope: CoroutineScope,
+    context: Context? = null,
     onSignOutComplete: () -> Unit = {}
 ) {
     scope.launch {
         withContext(NonCancellable) {
             try {
+                if (context != null) {
+                    com.example.core.firebase.FcmTokenManager.deleteCurrentToken(context.applicationContext)
+                }
                 credentialManager.clearCredentialState(ClearCredentialStateRequest())
             } catch (e: Exception) {
                 Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")

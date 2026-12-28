@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.core.firebase.MomentaPushDispatcher
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.firebase.isPureCancellation
@@ -873,7 +874,9 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 // Notify contributor if different from owner
                 if (contributorId != uid) {
                     try {
-                        db.collection("users").document(contributorId).collection("notifications").document().set(
+                        val notifRef = db.collection("users").document(contributorId)
+                            .collection("notifications").document()
+                        notifRef.set(
                             mapOf(
                                 "userId" to contributorId,
                                 "actorId" to uid,
@@ -886,6 +889,7 @@ class MomentRepository(private val db: FirebaseFirestore) {
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
+                        MomentaPushDispatcher.dispatchAsync(contributorId, notifRef.id)
                     } catch (_: Exception) {
                     }
                 }
@@ -1101,6 +1105,7 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 .collection("notifications").document(safeId)
                 .set(payload)
                 .await()
+            MomentaPushDispatcher.dispatchAsync(recipientId, safeId)
         } catch (_: Exception) {
             // Notifications are best-effort and must never fail core Moment actions or leak block state
         }

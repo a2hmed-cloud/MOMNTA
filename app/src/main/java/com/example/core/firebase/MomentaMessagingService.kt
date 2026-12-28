@@ -218,6 +218,23 @@ object FcmTokenManager {
         }
     }
 
+    suspend fun deleteCurrentToken(context: Context) {
+        val uid = Firebase.auth.currentUser?.uid ?: return
+        try {
+            val token = FirebaseMessaging.getInstance().token.await()
+            if (token.isBlank()) return
+            val db = FirebaseFirestore.getInstance(context.getString(R.string.firestore_database_id))
+            val docId = sha256Prefix(token)
+            db.collection("users").document(uid)
+                .collection("fcmTokens").document(docId)
+                .delete()
+                .await()
+            Log.d(TAG, "FCM token removed on sign-out for doc=${docId.take(8)}")
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not remove FCM token on sign-out: ${e.message}")
+        }
+    }
+
     private fun sha256Prefix(raw: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }.take(32)

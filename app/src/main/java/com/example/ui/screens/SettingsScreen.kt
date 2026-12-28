@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,9 +56,11 @@ import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.EditorialSecondaryButton
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.ThemeMode
+import com.example.core.firebase.FcmTokenManager
 import com.example.core.update.UpdateUiState
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -92,10 +95,14 @@ fun SettingsScreen(
     var defaultConsent by remember(privateInfo?.defaultArchiveConsent) { mutableStateOf(privateInfo?.defaultArchiveConsent ?: "ASK_EVERY_TIME") }
     var notifEnabled by remember(privateInfo?.notificationsEnabled) { mutableStateOf(privateInfo?.notificationsEnabled ?: true) }
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         notifEnabled = granted
+        if (granted) {
+            scope.launch { FcmTokenManager.syncCurrentToken(context.applicationContext) }
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(

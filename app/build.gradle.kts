@@ -28,7 +28,7 @@ android {
       .orElse("1.0")
       .get()
     val momentaAppLinksHost = providers.gradleProperty("MOMENTA_APP_LINKS_HOST")
-      .orElse("momenta-gateway.vercel.app")
+      .orElse("momnta.vercel.app")
       .get()
     val momentaUpdateManifestUrl = providers.gradleProperty("MOMENTA_UPDATE_MANIFEST_URL")
       .orElse("https://a2hmed-cloud.github.io/MOMNTA/update.json")

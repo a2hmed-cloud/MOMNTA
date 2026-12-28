@@ -129,6 +129,63 @@ test("FCM tokens are strictly owner-only and schema-validated", async () => {
   );
 });
 
+test("Notification preferences allow owner save/update with Kotlin enums and block cross-user access", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate();
+  const cat = (pushEnabled, frequency, priority) => ({
+    pushEnabled,
+    inAppEnabled: true,
+    frequency,
+    priority,
+  });
+
+  const validPrefs = {
+    userId: ALICE,
+    quietHoursEnabled: true,
+    quietStartHour: 22,
+    quietEndHour: 8,
+    groupingEnabled: true,
+    digestHour: 20,
+    maxDailyInterestPushes: 2,
+    myMoments: cat(false, "GROUPED", "QUIET"),
+    contributions: cat(true, "GROUPED", "NORMAL"),
+    rippleActivity: cat(true, "GROUPED", "NORMAL"),
+    connections: cat(true, "IMMEDIATE", "NORMAL"),
+    messages: cat(true, "IMMEDIATE", "HIGH"),
+    interestDiscovery: cat(false, "DAILY_DIGEST", "QUIET"),
+    system: cat(true, "IMMEDIATE", "HIGH"),
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set(validPrefs)
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set({
+      ...validPrefs,
+      quietHoursEnabled: false,
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Cross-user read & write must be denied
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set(validPrefs)
+  );
+
+  // Arbitrary invalid enum values must fail validation
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE).collection("private").doc("notificationPrefs").set({
+      ...validPrefs,
+      messages: cat(true, "EVERY_SECOND", "HIGH"),
+    })
+  );
+});
+
 test("Public hybrid profile blocks self-verification and extra ghost fields", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const ts = pastDate();

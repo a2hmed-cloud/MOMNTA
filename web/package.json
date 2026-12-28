@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/gateway-helpers.test.mjs"
+    "test": "node --test test/gateway-helpers.test.mjs test/push-dispatch.test.mjs"
   },
   "engines": {
     "node": ">=20.0.0"

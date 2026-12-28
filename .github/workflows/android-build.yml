@@ -118,7 +118,7 @@ jobs:
             echo "::error::Computed versionCode ($VERSION_CODE) is outside valid Android 32-bit Int range."
             exit 1
           fi
-          APP_LINKS_HOST="${APP_LINKS_HOST_VAR:-momenta-gateway.vercel.app}"
+          APP_LINKS_HOST="${APP_LINKS_HOST_VAR:-momnta.vercel.app}"
           echo "version_code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
           echo "version_name=1.0.${RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "app_links_host=$APP_LINKS_HOST" >> "$GITHUB_OUTPUT"

@@ -30,6 +30,7 @@ class MomentaPreferences(private val context: Context) {
     private val keyUpdateCachedManifestJson = stringPreferencesKey("update_cached_manifest_json")
     private val keyUpdateCachedEtag = stringPreferencesKey("update_cached_etag")
     private val keyUpdateDismissedVersion = intPreferencesKey("update_dismissed_version_code")
+    private val keyNotifPermissionPrompted = booleanPreferencesKey("notif_permission_prompted")
 
     val languageMode: Flow<AppLanguageMode> = context.momentaPrefs.data.map { prefs ->
         val rawMode = prefs[keyLanguageMode]
@@ -70,6 +71,10 @@ class MomentaPreferences(private val context: Context) {
         prefs[keyUpdateDismissedVersion] ?: 0
     }
 
+    val notifPermissionPrompted: Flow<Boolean> = context.momentaPrefs.data.map { prefs ->
+        prefs[keyNotifPermissionPrompted] ?: false
+    }
+
     suspend fun getUpdateCachedEtag(): String? = context.momentaPrefs.data.first()[keyUpdateCachedEtag]
 
     suspend fun setUpdateAllowMobileData(allow: Boolean) {
@@ -90,6 +95,10 @@ class MomentaPreferences(private val context: Context) {
 
     suspend fun setUpdateDismissedVersionCode(versionCode: Int) {
         context.momentaPrefs.edit { it[keyUpdateDismissedVersion] = versionCode }
+    }
+
+    suspend fun setNotifPermissionPrompted(prompted: Boolean) {
+        context.momentaPrefs.edit { it[keyNotifPermissionPrompted] = prompted }
     }
 
     suspend fun setLanguageMode(mode: AppLanguageMode) {

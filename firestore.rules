@@ -134,8 +134,8 @@ service cloud.firestore {
              p.keys().hasOnly(['pushEnabled', 'inAppEnabled', 'frequency', 'priority']) &&
              p.pushEnabled is bool &&
              p.inAppEnabled is bool &&
-             p.frequency in ['INSTANT', 'GROUPED', 'DIGEST', 'OFF'] &&
-             p.priority in ['LOW', 'NORMAL', 'HIGH'];
+             p.frequency in ['IMMEDIATE', 'INSTANT', 'GROUPED', 'DAILY_DIGEST', 'DIGEST', 'OFF'] &&
+             p.priority in ['QUIET', 'LOW', 'NORMAL', 'HIGH'];
     }
 
     function isValidNotificationPrefs(data) {
@@ -453,8 +453,10 @@ service cloud.firestore {
                          );
         allow update: if isOwner(userId) &&
                          isValidId(docId) &&
+                         incoming().userId == request.auth.uid &&
                          incoming().userId == existing().userId && (
                            (docId == 'notificationPrefs' &&
+                            incoming().keys().hasAll(['userId', 'quietHoursEnabled', 'quietStartHour', 'quietEndHour', 'groupingEnabled', 'digestHour', 'maxDailyInterestPushes', 'myMoments', 'contributions', 'rippleActivity', 'connections', 'messages', 'interestDiscovery', 'system', 'updatedAt']) &&
                             incoming().keys().hasOnly(['userId', 'quietHoursEnabled', 'quietStartHour', 'quietEndHour', 'groupingEnabled', 'digestHour', 'maxDailyInterestPushes', 'myMoments', 'contributions', 'rippleActivity', 'connections', 'messages', 'interestDiscovery', 'system', 'updatedAt']) &&
                             isValidNotificationPrefs(incoming())) ||
                            (docId != 'notificationPrefs' &&

@@ -218,13 +218,35 @@ fun extractMomentIdFromDeepLinkUri(
     return candidate?.takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }
 }
 
+const val CANONICAL_APP_LINKS_BASE_URL = "https://momnta.vercel.app"
+
 /**
  * Builds the canonical HTTPS Smart Link URL for sharing a Moment externally.
+ * Always produces `https://momnta.vercel.app/moment/{id}` (or an explicit valid
+ * non-Firebase HTTPS gateway origin), refusing insecure or Firebase-internal URLs.
  */
-fun buildMomentShareUrl(momentId: String, baseUrl: String): String {
-    val cleanBase = baseUrl.trimEnd('/')
+fun buildMomentShareUrl(
+    momentId: String,
+    baseUrl: String = CANONICAL_APP_LINKS_BASE_URL
+): String {
+    val trimmedBase = baseUrl.trim().trimEnd('/')
+    val cleanBase = try {
+        val parsed = java.net.URI(trimmedBase)
+        val host = parsed.host?.lowercase(Locale.ROOT).orEmpty()
+        val isForbiddenHost = host.contains("firebase") ||
+            host.contains("firestore") ||
+            host.endsWith(".appspot.com") ||
+            host.endsWith(".web.app")
+        if (parsed.scheme.equals("https", ignoreCase = true) && host.isNotBlank() && !isForbiddenHost) {
+            "https://$host${if (parsed.port > 0) ":${parsed.port}" else ""}"
+        } else {
+            CANONICAL_APP_LINKS_BASE_URL
+        }
+    } catch (_: Exception) {
+        CANONICAL_APP_LINKS_BASE_URL
+    }
     val safeId = momentId.trim().takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }.orEmpty()
-    return "$cleanBase/moment/$safeId"
+    return if (safeId.isNotEmpty()) "$cleanBase/moment/$safeId" else cleanBase
 }
 
 /**

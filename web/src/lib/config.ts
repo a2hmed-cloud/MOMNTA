@@ -4,10 +4,12 @@
  * Open Graph tags, Twitter cards, App Links, and redirects.
  */
 
-export const DEFAULT_SITE_URL = "https://momenta-gateway.vercel.app";
+export const DEFAULT_SITE_URL = "https://momnta.vercel.app";
 export const DEFAULT_ANDROID_PACKAGE = "com.aistudio.momenta.lvngmt";
 export const DEFAULT_DEBUG_SHA256 =
   "FA:5A:0C:A1:9B:70:0F:07:B8:FE:88:7B:EA:6D:10:D4:9F:52:A0:99:85:4E:00:F0:AD:9E:5C:7B:6C:46:4B:C8";
+export const DEFAULT_CI_DEBUG_SHA256 =
+  "05:36:7D:DE:EF:5A:EB:75:7B:39:12:53:4C:49:13:E7:7F:57:76:7A:4B:0A:52:F4:2D:01:C0:F9:9A:2D:8D:FC";
 export const DEFAULT_DATABASE_ID =
   "ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358";
 export const DEFAULT_PROJECT_ID = "gen-lang-client-0450423666";
@@ -55,6 +57,7 @@ export function getAndroidPackageName(): string {
 export function getApprovedSha256Fingerprints(): string[] {
   const candidates = [
     process.env.ANDROID_DEBUG_SHA256 || DEFAULT_DEBUG_SHA256,
+    DEFAULT_CI_DEBUG_SHA256,
     process.env.ANDROID_RELEASE_SHA256 || "",
   ];
   const unique = new Set<string>();
@@ -82,6 +85,7 @@ export function getFirebaseAdminConfig() {
   return {
     projectId: (process.env.FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID).trim(),
     databaseId: (process.env.FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID).trim(),
+    serviceAccountJson: (process.env.FIREBASE_SERVICE_ACCOUNT_JSON || "").trim(),
     serviceAccountBase64: (process.env.FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 || "").trim(),
     clientEmail: (process.env.FIREBASE_CLIENT_EMAIL || "").trim(),
     privateKey: (process.env.FIREBASE_PRIVATE_KEY || "").replace(/\\n/g, "\n").trim(),
@@ -90,7 +94,11 @@ export function getFirebaseAdminConfig() {
 
 export function isFirebaseAdminConfigured(): boolean {
   const cfg = getFirebaseAdminConfig();
-  return Boolean(cfg.serviceAccountBase64 || (cfg.clientEmail && cfg.privateKey));
+  return Boolean(
+    cfg.serviceAccountJson ||
+      cfg.serviceAccountBase64 ||
+      (cfg.clientEmail && cfg.privateKey)
+  );
 }
 
 export function isApkProxyConfigured(): boolean {

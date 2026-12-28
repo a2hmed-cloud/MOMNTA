@@ -171,6 +171,17 @@ describe("MOMENTA Cloud Functions helpers", async () => {
       { shouldSendPush: false, reason: "DEFERRED_TO_DIGEST" }
     );
     assert.deepEqual(
+      helpers.evaluateNotificationDeliveryPolicy({
+        kind: "CONTRIBUTED",
+        nowUtcHour: 14,
+        prefs: {
+          ...basePrefs,
+          contributions: { pushEnabled: true, inAppEnabled: true, frequency: "DAILY_DIGEST", priority: "NORMAL" },
+        },
+      }),
+      { shouldSendPush: false, reason: "DEFERRED_TO_DIGEST" }
+    );
+    assert.deepEqual(
       helpers.evaluateNotificationDeliveryPolicy({ kind: "RESONATED", category: "INTEREST_DISCOVERY", nowUtcHour: 14, prefs: basePrefs }),
       { shouldSendPush: false, reason: "DAILY_INTEREST_CAP_ZERO" }
     );

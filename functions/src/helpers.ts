@@ -242,7 +242,7 @@ export function evaluateNotificationDeliveryPolicy(
     if (catPref.frequency === "OFF") {
       return { shouldSendPush: false, reason: "CATEGORY_OFF" };
     }
-    if (catPref.frequency === "DIGEST") {
+    if (catPref.frequency === "DIGEST" || catPref.frequency === "DAILY_DIGEST") {
       return { shouldSendPush: false, reason: "DEFERRED_TO_DIGEST" };
     }
   }

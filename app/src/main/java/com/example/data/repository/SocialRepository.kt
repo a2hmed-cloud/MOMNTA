@@ -11,6 +11,7 @@ import com.example.core.crypto.E2eeDevicePublicBundle
 import com.example.core.crypto.EncryptedChatEnvelope
 import com.example.core.crypto.MomentaE2eeManager
 import com.example.core.crypto.MomentaE2eeProtocol
+import com.example.core.firebase.MomentaPushDispatcher
 import com.example.core.firebase.OperationType
 import com.example.core.firebase.handleFirestoreError
 import com.example.core.firebase.isPureCancellation
@@ -367,7 +368,9 @@ class SocialRepository(
                 )
             ).await()
             try {
-                db.collection("users").document(targetId).collection("notifications").document().set(
+                val notifRef = db.collection("users").document(targetId)
+                    .collection("notifications").document()
+                notifRef.set(
                     mapOf(
                         "userId" to targetId,
                         "actorId" to uid,
@@ -380,6 +383,7 @@ class SocialRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+                MomentaPushDispatcher.dispatchAsync(targetId, notifRef.id)
             } catch (_: Exception) {
             }
             Result.success(Unit)
@@ -1154,6 +1158,7 @@ class SocialRepository(
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
+                MomentaPushDispatcher.dispatchAsync(recipientId, notifId)
             } catch (e: Exception) {
                 Log.w(TAG, "Message notification write failed: ${e.javaClass.simpleName}")
             }

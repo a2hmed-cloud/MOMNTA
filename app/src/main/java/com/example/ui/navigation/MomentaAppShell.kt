@@ -1,5 +1,10 @@
 package com.example.ui.navigation
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -43,12 +48,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -66,6 +73,7 @@ import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
 import com.example.core.designsystem.ThemeMode
+import com.example.core.firebase.FcmTokenManager
 import com.example.data.repository.MomentaContainer
 import com.example.domain.model.Moment
 import com.example.ui.screens.ConnectionsScreen
@@ -86,6 +94,7 @@ import com.example.ui.screens.launchSafeIntent
 import com.example.ui.state.MomentDetailViewModel
 import com.example.ui.state.MomentaViewModel
 import com.example.ui.state.UiState
+import kotlinx.coroutines.launch
 
 object NavRoutes {
     const val PULSE = "pulse"
@@ -167,7 +176,16 @@ fun MomentaAppShell(
     val aiSuggestionState by vm.aiSuggestionState.collectAsStateWithLifecycle()
     val pendingChatMessages by vm.pendingChatMessages.collectAsStateWithLifecycle()
     val updateState by container.updateManager.uiState.collectAsStateWithLifecycle()
+    val notifPrompted by container.preferences.notifPermissionPrompted.collectAsStateWithLifecycle(initialValue = true)
     val appContext = LocalContext.current
+    val notifScope = rememberCoroutineScope()
+    val startupNotifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            notifScope.launch { FcmTokenManager.syncCurrentToken(appContext) }
+        }
+    }
 
     val isArabic = language.isArabic
     val snackbarHostState = remember { SnackbarHostState() }
@@ -211,6 +229,17 @@ fun MomentaAppShell(
             }
         )
         return
+    }
+
+    LaunchedEffect(currentUserId, notifPrompted, loadedProfile?.onboardingComplete) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            loadedProfile?.onboardingComplete == true &&
+            !notifPrompted &&
+            ContextCompat.checkSelfPermission(appContext, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            container.preferences.setNotifPermissionPrompted(true)
+            startupNotifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     val navController = rememberNavController()

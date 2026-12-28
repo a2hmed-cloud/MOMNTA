@@ -30,7 +30,7 @@ Copy `web/.env.example` as a reference. Never commit `.env.local` or secrets.
 
 | Variable | Required | Exposure | Purpose |
 | --- | --- | --- | --- |
-| `NEXT_PUBLIC_SITE_URL` | **Yes** | Public | Canonical HTTPS origin (e.g. `https://momenta-gateway.vercel.app`). Single source of truth for OG URLs, canonical tags, and App Links. |
+| `NEXT_PUBLIC_SITE_URL` | **Yes** | Public | Canonical HTTPS origin (e.g. `https://momnta.vercel.app`). Single source of truth for OG URLs, canonical tags, and App Links. |
 | `FIREBASE_PROJECT_ID` | **Yes** | Server-only | `gen-lang-client-0450423666` |
 | `FIREBASE_DATABASE_ID` | **Yes** | Server-only | `ai-studio-android-momenta-c9fa2329-bee4-4153-b93a-cc343d6e6358` |
 | `FIREBASE_SERVICE_ACCOUNT_JSON_BASE64` | **Yes** (Option A) | Server-only | Base64-encoded Firebase Admin service account JSON (read access to Firestore). |

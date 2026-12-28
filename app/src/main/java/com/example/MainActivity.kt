@@ -52,6 +52,7 @@ class MainActivity : ComponentActivity() {
         )
 
         extractDeepLink(intent)
+        com.example.core.firebase.FcmTokenManager.ensureNotificationChannels(applicationContext)
         container = MomentaContainer(applicationContext)
 
         setContent {
@@ -129,7 +130,7 @@ class MainActivity : ComponentActivity() {
                                     scope.launch { container.preferences.setThemeMode(mode) }
                                 },
                                 onSignOut = {
-                                    signOutUser(credentialManager, scope) {
+                                    signOutUser(credentialManager, scope, applicationContext) {
                                         currentUser = null
                                     }
                                 }

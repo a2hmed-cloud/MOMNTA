@@ -1,13 +1,17 @@
 package com.example
 
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ApplicationProvider
 import com.example.core.common.AppLanguage
 import com.example.core.common.MomentaDeepLinkTarget
 import com.example.core.common.ProvideMomentaLocale
@@ -16,6 +20,7 @@ import com.example.core.crypto.ChatMediaCrypto
 import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaTheme
 import com.example.core.designsystem.MomentaWindowClass
+import com.example.core.firebase.MomentaPushDispatcher
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.Conversation
 import com.example.domain.model.Moment
@@ -321,5 +326,82 @@ class ChatSocialDeleteAndFcmTest {
             .performScrollToNode(hasTestTag("detail_follow_author_btn"))
         composeTestRule.onNodeWithTag("detail_follow_author_btn").performClick()
         assertEquals("u2", followedTarget)
+    }
+
+    @Test
+    fun `momentDetailScreen share dialog displays and copies canonical momenta-gateway URL`() {
+        val moment = Moment(
+            id = "m_share_42",
+            ownerId = "u1",
+            ownerDisplayName = "Nadia",
+            title = "Canonical Share Test",
+            description = "Public living moment",
+            visibility = MomentVisibility.PUBLIC.name,
+            participation = ParticipationPermission.OPEN.name,
+            lifecycle = MomentLifecycle.ACTIVE.name
+        )
+
+        composeTestRule.setContent {
+            ProvideMomentaLocale(language = AppLanguage.EN) {
+                MomentaTheme(isArabic = false, darkTheme = true) {
+                    CompositionLocalProvider(LocalMomentaWindowClass provides MomentaWindowClass.COMPACT) {
+                        MomentDetailScreen(
+                            isArabic = false,
+                            currentUserId = "u1",
+                            momentState = UiState.Success(moment),
+                            contributions = emptyList(),
+                            events = emptyList(),
+                            isResonated = false,
+                            archiveRequests = emptyList(),
+                            archiveSummaryState = null,
+                            onBack = {},
+                            onResonate = {},
+                            onJoin = {},
+                            onRemix = {},
+                            onOpenOrigin = {},
+                            onAddContribution = { _, _, _, _, _, _, done -> done(true) },
+                            onInitiateClosing = {},
+                            onRespondConsent = {},
+                            onFinalizeArchive = {},
+                            onGenerateArchiveSummary = {},
+                            onReport = { _, _ -> }
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("detail_share_btn").assertIsDisplayed().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("share_moment_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("share_moment_canonical_url")
+            .assertTextContains("https://momnta.vercel.app/moment/m_share_42")
+
+        composeTestRule.onNodeWithTag("copy_moment_link_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        val clipboard = ApplicationProvider.getApplicationContext<Context>()
+            .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val copied = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+        assertEquals("https://momnta.vercel.app/moment/m_share_42", copied)
+    }
+
+    @Test
+    fun `momentaPushDispatcher builds canonical HTTPS endpoint and validates safe ids`() {
+        assertEquals(
+            "https://momnta.vercel.app/api/notifications/dispatch",
+            MomentaPushDispatcher.resolveDispatchEndpoint("https://momnta.vercel.app/")
+        )
+        assertNull(MomentaPushDispatcher.resolveDispatchEndpoint("http://momnta.vercel.app"))
+        assertNull(MomentaPushDispatcher.resolveDispatchEndpoint("https://gen-lang-client.web.app"))
+        assertNull(MomentaPushDispatcher.resolveDispatchEndpoint("https://gen-lang-client.firebaseapp.com"))
+
+        val json = MomentaPushDispatcher.buildDispatchPayloadJson("uid_bob", "msg_123")
+        assertNotNull(json)
+        assertTrue(json!!.contains("\"recipientId\":\"uid_bob\""))
+        assertTrue(json.contains("\"notificationId\":\"msg_123\""))
+
+        assertNull(MomentaPushDispatcher.buildDispatchPayloadJson("../evil", "msg_123"))
+        assertNull(MomentaPushDispatcher.buildDispatchPayloadJson("uid_bob", "bad/id"))
     }
 }
