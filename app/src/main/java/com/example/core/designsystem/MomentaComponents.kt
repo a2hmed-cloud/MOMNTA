@@ -139,7 +139,7 @@ fun EditorialCoverImage(
         coverKey == "gathering" -> R.drawable.img_moment_gathering
         coverKey == "journal" -> R.drawable.img_moment_journal
         coverKey == "hero" -> R.drawable.img_welcome_hero
-        coverKey.startsWith("content://") || coverKey.startsWith("http") -> coverKey
+        coverKey.startsWith("content://") || coverKey.startsWith("file://") || coverKey.startsWith("http") -> coverKey
         else -> R.drawable.img_moment_studio
     }
     val previewPainter = if (LocalInspectionMode.current) painterResource(fallbackRes) else null

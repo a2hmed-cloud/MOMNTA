@@ -132,7 +132,7 @@ class MomentDetailViewModel(
     ) {
         val moment = (momentState.value as? UiState.Success)?.data ?: return
         viewModelScope.launch {
-            val resolvedImageUri = if (imageUri.startsWith("content://")) {
+            val resolvedImageUri = if (com.example.core.common.isLocalPickedImageUri(imageUri)) {
                 _uploadProgress.value = 0f
                 val upload = container.mediaStorageRepository.uploadContributionImage(
                     momentId = moment.id,

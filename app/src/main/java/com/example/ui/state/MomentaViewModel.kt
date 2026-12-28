@@ -242,7 +242,7 @@ class MomentaViewModel(
         val displayName = prof?.displayName?.ifBlank { "Member" } ?: "Member"
         val pseudonym = prof?.pseudonym.orEmpty()
         viewModelScope.launch {
-            val hasLocalCover = coverKey.startsWith("content://")
+            val hasLocalCover = com.example.core.common.isLocalPickedImageUri(coverKey)
             val initialCover = if (hasLocalCover) "studio" else coverKey
 
             val res = container.momentRepository.createMoment(

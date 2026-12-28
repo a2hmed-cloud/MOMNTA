@@ -37,14 +37,21 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.common.cachePickedImageToLocalFile
+import com.example.core.common.isLocalPickedImageUri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialCoverImage
 import com.example.core.designsystem.EditorialPrimaryButton
@@ -96,10 +103,25 @@ fun CreateMomentScreen(
     var coverKey by remember { mutableStateOf("studio") }
     var isSubmitting by remember { mutableStateOf(false) }
 
+    val pickContext = LocalContext.current
+    val pickScope = rememberCoroutineScope()
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) coverKey = uri.toString()
+        if (uri != null) {
+            val pickedRaw = uri.toString()
+            coverKey = pickedRaw
+            pickScope.launch(Dispatchers.IO) {
+                val cached = cachePickedImageToLocalFile(pickContext, uri)
+                if (cached != null) {
+                    withContext(Dispatchers.Main) {
+                        if (coverKey == pickedRaw) {
+                            coverKey = cached.toString()
+                        }
+                    }
+                }
+            }
+        }
     }
 
     val fieldColors = OutlinedTextFieldDefaults.colors(
@@ -335,7 +357,7 @@ fun CreateMomentScreen(
                 }
                 EditorialChip(
                     label = if (isArabic) "صورة" else "Photo",
-                    selected = coverKey.startsWith("content://"),
+                    selected = isLocalPickedImageUri(coverKey),
                     icon = Icons.Outlined.Image,
                     onClick = {
                         photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

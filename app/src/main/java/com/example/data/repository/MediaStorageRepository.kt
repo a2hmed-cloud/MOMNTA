@@ -246,6 +246,7 @@ class MediaStorageRepository(
                     memoryCache.put(fsUri, bmp)
                 }
             }
+            cleanupPickedCacheFile(localUri)
             onProgress(1f)
 
             Result.success(
@@ -324,35 +325,91 @@ class MediaStorageRepository(
         }
     }
 
-    private fun compressImage(uri: Uri): CompressedImage {
-        val resolver = context.contentResolver
-        val mime = try {
-            resolver.getType(uri)?.lowercase()
-        } catch (e: SecurityException) {
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.PERMISSION_DENIED,
-                userMessage = "Selected photo permission expired. Please choose it again.",
-                cause = e
-            )
+    private fun readImageBytes(uri: Uri): ByteArray {
+        val maxSourceBytes = 25 * 1024 * 1024 // 25 MB safety cap before downsampling
+        val stream = when {
+            uri.scheme == "file" && !uri.path.isNullOrBlank() -> {
+                val file = java.io.File(uri.path!!)
+                if (!file.exists() || !file.canRead()) {
+                    throw StorageUploadException(
+                        reason = StorageUploadFailureReason.INVALID_IMAGE,
+                        userMessage = "Selected image file is no longer available. Please pick it again."
+                    )
+                }
+                file.inputStream()
+            }
+            else -> {
+                val resolver = context.contentResolver
+                try {
+                    resolver.openInputStream(uri)
+                } catch (e: SecurityException) {
+                    throw StorageUploadException(
+                        reason = StorageUploadFailureReason.PERMISSION_DENIED,
+                        userMessage = "Selected photo permission expired. Please choose it again.",
+                        cause = e
+                    )
+                } ?: try {
+                    resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+                } catch (e: SecurityException) {
+                    throw StorageUploadException(
+                        reason = StorageUploadFailureReason.PERMISSION_DENIED,
+                        userMessage = "Selected photo permission expired. Please choose it again.",
+                        cause = e
+                    )
+                } catch (_: Exception) {
+                    null
+                }
+            }
         } ?: throw StorageUploadException(
             reason = StorageUploadFailureReason.INVALID_IMAGE,
-            userMessage = "Could not detect image type. Choose a JPG, PNG, or WebP file."
+            userMessage = "Unable to open the selected image. Try choosing a different photo from Gallery."
         )
 
-        if (mime !in ALLOWED_SOURCE_MIMES) {
-            throw StorageUploadException(
-                reason = StorageUploadFailureReason.INVALID_IMAGE,
-                userMessage = "Unsupported image format ($mime). Use JPG, PNG, or WebP."
-            )
+        return stream.use { input ->
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxSourceBytes) {
+                    throw StorageUploadException(
+                        reason = StorageUploadFailureReason.INVALID_IMAGE,
+                        userMessage = "Image file is too large (max 25 MB before compression)."
+                    )
+                }
+                out.write(buffer, 0, read)
+            }
+            val bytes = out.toByteArray()
+            if (bytes.isEmpty()) {
+                throw StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Selected image appears to be empty."
+                )
+            }
+            bytes
         }
+    }
+
+    private fun cleanupPickedCacheFile(uri: Uri) {
+        try {
+            if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+                val file = java.io.File(uri.path!!)
+                val picksDir = java.io.File(context.cacheDir, "momenta_picks").canonicalPath
+                if (file.canonicalPath.startsWith(picksDir)) {
+                    file.delete()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun compressImage(uri: Uri): CompressedImage {
+        val rawBytes = readImageBytes(uri)
 
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        } ?: throw StorageUploadException(
-            reason = StorageUploadFailureReason.INVALID_IMAGE,
-            userMessage = "Unable to open the selected image."
-        )
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
 
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
             throw StorageUploadException(
@@ -361,19 +418,30 @@ class MediaStorageRepository(
             )
         }
 
+        // Fall back to BitmapFactory-detected MIME (essential for file:// URIs & some Gallery providers)
+        val detectedMime = (
+            try { context.contentResolver.getType(uri)?.lowercase() } catch (_: Exception) { null }
+                ?: bounds.outMimeType?.lowercase()
+        )
+        if (detectedMime != null && detectedMime !in ALLOWED_SOURCE_MIMES) {
+            throw StorageUploadException(
+                reason = StorageUploadFailureReason.INVALID_IMAGE,
+                userMessage = "Unsupported image format ($detectedMime). Use JPG, PNG, or WebP."
+            )
+        }
+
         val sampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, PRIMARY_MAX_DIMENSION)
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-        val decoded = resolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, decodeOpts)
-        } ?: throw StorageUploadException(
-            reason = StorageUploadFailureReason.INVALID_IMAGE,
-            userMessage = "Unable to decode the selected image."
-        )
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
+            ?: throw StorageUploadException(
+                reason = StorageUploadFailureReason.INVALID_IMAGE,
+                userMessage = "Unable to decode the selected image."
+            )
 
-        val rotationDegrees = readExifRotation(uri)
+        val rotationDegrees = readExifRotation(rawBytes)
         val oriented = rotateIfNeeded(decoded, rotationDegrees)
 
         try {
@@ -410,9 +478,9 @@ class MediaStorageRepository(
         }
     }
 
-    private fun readExifRotation(uri: Uri): Float {
+    private fun readExifRotation(rawBytes: ByteArray): Float {
         return try {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
+            java.io.ByteArrayInputStream(rawBytes).use { stream ->
                 val exif = ExifInterface(stream)
                 when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
                     ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -420,7 +488,7 @@ class MediaStorageRepository(
                     ExifInterface.ORIENTATION_ROTATE_270 -> 270f
                     else -> 0f
                 }
-            } ?: 0f
+            }
         } catch (_: Exception) {
             0f
         }

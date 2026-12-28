@@ -106,3 +106,62 @@ fun buildMomentShareUrl(momentId: String, baseUrl: String): String {
     val safeId = momentId.trim().takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }.orEmpty()
     return "$cleanBase/moment/$safeId"
 }
+
+/**
+ * Returns true if the given string points to a local picked image (`content://` or `file://`)
+ * that needs compression and upload before saving to Firestore.
+ */
+fun isLocalPickedImageUri(raw: String?): Boolean =
+    !raw.isNullOrBlank() && (raw.startsWith("content://") || raw.startsWith("file://"))
+
+/**
+ * Copies a Photo Picker URI immediately into the app's private cache directory so temporary
+ * `FLAG_GRANT_READ_URI_PERMISSION` grants cannot expire while the user fills out a form.
+ * Falls back to `openAssetFileDescriptor` when providers return null from `openInputStream`.
+ */
+fun cachePickedImageToLocalFile(context: Context, uri: android.net.Uri): android.net.Uri? {
+    val maxBytes = 25L * 1024L * 1024L
+    return try {
+        val resolver = context.contentResolver
+        val stream = try {
+            resolver.openInputStream(uri)
+        } catch (_: Exception) {
+            null
+        } ?: try {
+            resolver.openAssetFileDescriptor(uri, "r")?.createInputStream()
+        } catch (_: Exception) {
+            null
+        } ?: return null
+
+        val picksDir = java.io.File(context.cacheDir, "momenta_picks").apply { mkdirs() }
+        val ext = when (resolver.getType(uri)?.lowercase()) {
+            "image/png" -> "png"
+            "image/webp" -> "webp"
+            else -> "jpg"
+        }
+        val destFile = java.io.File(picksDir, "${java.util.UUID.randomUUID()}.$ext")
+        stream.use { input ->
+            destFile.outputStream().use { output ->
+                val buffer = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        destFile.delete()
+                        return null
+                    }
+                    output.write(buffer, 0, read)
+                }
+                if (total <= 0L) {
+                    destFile.delete()
+                    return null
+                }
+            }
+        }
+        android.net.Uri.fromFile(destFile)
+    } catch (_: Exception) {
+        null
+    }
+}

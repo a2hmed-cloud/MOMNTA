@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +61,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.common.cachePickedImageToLocalFile
 import com.example.core.common.formatRelativeMomentTime
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialCoverImage
 import com.example.core.designsystem.EditorialErrorBanner
@@ -641,10 +646,23 @@ private fun ContributionComposer(
     var prompt by remember { mutableStateOf("") }
     var answer by remember { mutableStateOf("") }
 
+    val composerContext = LocalContext.current
+    val composerScope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            imageUri = uri.toString()
+            val pickedRaw = uri.toString()
+            imageUri = pickedRaw
             contentType = ContributionContentType.IMAGE
+            composerScope.launch(Dispatchers.IO) {
+                val cached = cachePickedImageToLocalFile(composerContext, uri)
+                if (cached != null) {
+                    withContext(Dispatchers.Main) {
+                        if (imageUri == pickedRaw) {
+                            imageUri = cached.toString()
+                        }
+                    }
+                }
+            }
         }
     }
 
