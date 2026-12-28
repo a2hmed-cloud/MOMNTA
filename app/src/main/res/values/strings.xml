@@ -99,4 +99,36 @@
     <string name="action_cancel">Cancel</string>
     <string name="action_save_changes">Save</string>
     <string name="action_sign_out">Sign Out</string>
+
+    <!-- App Updates -->
+    <string name="update_section_title">App Updates</string>
+    <string name="update_current_version">Current version: %1$s (%2$d)</string>
+    <string name="update_available_version">Available: %1$s (%2$d)</string>
+    <string name="update_check_now">Check for updates</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">MOMENTA is up to date.</string>
+    <string name="update_waiting_wifi">Waiting for Wi-Fi to download (%1$s).</string>
+    <string name="update_downloading">Downloading update… %1$s / %2$s</string>
+    <string name="update_verifying">Verifying checksum and signing certificate…</string>
+    <string name="update_verified_badge">Verified: SHA-256, signing cert &amp; anti-downgrade passed</string>
+    <string name="update_release_notes">Release notes</string>
+    <string name="update_mobile_data_label">Allow downloads over mobile data</string>
+    <string name="update_mobile_data_hint">Wi-Fi is used by default to save data and battery.</string>
+    <string name="update_silent_eligible">Silent update eligible on this device when Android permits.</string>
+    <string name="update_reason_api_old">Android 12+ is required for silent updates. Android will ask you to confirm.</string>
+    <string name="update_reason_unknown_apps">Allow \"Install unknown apps\" for MOMENTA to install updates.</string>
+    <string name="update_reason_missing_perm">Silent update permission is unavailable. Confirmation will be requested.</string>
+    <string name="update_reason_target_sdk">This release requires Android confirmation before installing.</string>
+    <string name="update_reason_installer">First sideloaded update needs Android confirmation because another app installed MOMENTA.</string>
+    <string name="update_installing_silent">Requesting silent update via Android PackageInstaller…</string>
+    <string name="update_installing_confirm">Preparing Android installation prompt…</string>
+    <string name="update_installed">Updated to version %1$s.</string>
+    <string name="update_allow_unknown_sources">Allow installs from MOMENTA</string>
+    <string name="update_install_now">Install update</string>
+    <string name="update_confirm_android">Confirm in Android</string>
+    <string name="update_download_now">Download update</string>
+    <string name="update_resume_retry">Resume / Retry</string>
+    <string name="update_later">Later</string>
+    <string name="update_banner_ready_title">Update %1$s is verified and ready</string>
+    <string name="update_banner_confirm_title">Confirm MOMENTA %1$s update</string>
 </resources>

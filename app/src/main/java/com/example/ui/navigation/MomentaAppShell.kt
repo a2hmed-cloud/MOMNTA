@@ -43,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -76,6 +77,8 @@ import com.example.ui.screens.PulseScreen
 import com.example.ui.screens.RippleExplorationScreen
 import com.example.ui.screens.RippleViewMode
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.UpdateReadyBanner
+import com.example.ui.screens.launchSafeIntent
 import com.example.ui.state.MomentDetailViewModel
 import com.example.ui.state.MomentaViewModel
 import com.example.ui.state.UiState
@@ -157,6 +160,8 @@ fun MomentaAppShell(
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
     val aiSuggestionState by vm.aiSuggestionState.collectAsStateWithLifecycle()
     val pendingChatMessages by vm.pendingChatMessages.collectAsStateWithLifecycle()
+    val updateState by container.updateManager.uiState.collectAsStateWithLifecycle()
+    val appContext = LocalContext.current
 
     val isArabic = language.isArabic
     val snackbarHostState = remember { SnackbarHostState() }
@@ -331,7 +336,17 @@ fun MomentaAppShell(
                         }
                     }
 
-                    Box(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        if (currentRoute != NavRoutes.SETTINGS) {
+                            UpdateReadyBanner(
+                                state = updateState,
+                                onInstallNow = container.updateManager::installVerifiedUpdateNow,
+                                onConfirmInAndroid = { intent -> launchSafeIntent(appContext, intent) },
+                                onOpenUnknownSources = { launchSafeIntent(appContext, container.updateManager.getManageUnknownSourcesIntent()) },
+                                onDismiss = container.updateManager::dismissUpdatePrompt
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
                         NavHost(navController = navController, startDestination = NavRoutes.PULSE) {
                             composable(NavRoutes.PULSE) {
                                 PulseScreen(
@@ -681,9 +696,18 @@ fun MomentaAppShell(
                                     onSaveProfile = vm::updateProfile,
                                     onSavePrivacy = vm::updatePrivacy,
                                     onOpenNotificationPrefs = { navController.navigate(NavRoutes.NOTIFICATION_PREFS) },
+                                    updateState = updateState,
+                                    onCheckUpdates = container.updateManager::checkForUpdatesManually,
+                                    onToggleUpdateMobileData = container.updateManager::setAllowMobileData,
+                                    onStartOrRetryUpdateDownload = { container.updateManager.startOrRetryDownload(autoStartInstall = false) },
+                                    onCancelUpdateDownload = container.updateManager::cancelDownload,
+                                    onInstallUpdateNow = container.updateManager::installVerifiedUpdateNow,
+                                    onConfirmUpdateInAndroid = { intent -> launchSafeIntent(appContext, intent) },
+                                    onOpenUnknownSources = { launchSafeIntent(appContext, container.updateManager.getManageUnknownSourcesIntent()) },
                                     onSignOut = onSignOut
                                 )
                             }
+                        }
                         }
                     }
                 }

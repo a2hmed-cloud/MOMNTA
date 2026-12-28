@@ -29,9 +29,10 @@ This document strictly separates **Implemented**, **Tested**, **Deployed**, **Bl
   - Complete **3-language experience** (`AUTO` device locale without GPS, `ar-EG` Egyptian Arabic, `ar` Standard Arabic, `en` English) via `ProvideMomentaLocale` + DataStore
   - Complete **Warm Editorial Light Theme** + **Theme Selector** (`SYSTEM` / `LIGHT` / `DARK`) across all screens + reactive edge-to-edge system bars
   - Genuine **End-to-End Encryption (`TINK_HPKE_V1`)** via Google Tink (`tink-android:1.24.0`, Apache-2.0): HPKE RFC 9180 + Ed25519 + Android Keystore (`AndroidKeysetManager`), TOFU key-change warning banner, 60-digit safety number verification dialog, idempotent `clientMessageId` offline/retry queue, redacted push previews (`docs/E2EE_ARCHITECTURE.md`)
+  - **Silent-Capable Automatic Update System** (`core/update/`, `UpdateSection.kt`, `docs/update.json`, `scripts/generate_update_manifest.sh`, `.github/workflows/publish-update.yml`, `docs/AUTO_UPDATE_ARCHITECTURE.md`): GitHub Pages ETag discovery (6h cooldown, session dedup, zero polling/services), resumable HTTPS downloader with redirect allowlist, dual-pinned SHA-256 + signing cert + anti-downgrade verifier, native `PackageInstaller` (`USER_ACTION_NOT_REQUIRED` on API 31+ / `setRequestUpdateOwnership` on API 34+) with graceful confirmation fallback, and full `en`/`ar`/`ar-EG` UI
 
 ## Tested (Verified by Executed Commands)
-- JVM Unit Tests (`:app:testDebugUnitTest`): **PASSED** (`PulseRankingEngineTest`, `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`, `MomentaE2eeTest` 10/10 invariants, `MomentaLocaleThemeTest`)
+- JVM Unit Tests (`:app:testDebugUnitTest`): **PASSED** (`PulseRankingEngineTest`, `MomentaCoreDomainTest`, `RippleTreeEngineTest`, `NotificationIntelligenceTest`, `MomentaE2eeTest` 10/10 invariants, `MomentaLocaleThemeTest`, `MomentaUpdateSystemTest`)
 - Cloud Functions helper unit tests (`node --test functions/test/helpers.test.js`): **8/8 passing**
 - Gradle Compilation & Debug APK Build (`compile_applet` and `:app:assembleDebug`): **PASSED**
 - Firestore Security Rules Emulator Suite (`firestore.test.js`): previous 12/12 passed; new upgrade + E2EE rule assertions added (awaiting `@firebase/rules-unit-testing` in container to re-run)
@@ -49,6 +50,9 @@ This document strictly separates **Implemented**, **Tested**, **Deployed**, **Bl
 - **FCM live push delivery verification:** Requires Play-Services Android device + deployed `onNotificationCreated` Cloud Function.
 - **GitHub Actions CI execution:** Local workspace has no `.git` remote; push to `https://github.com/a2hmed-cloud/MOMNTA` and add `GOOGLE_SERVICES_JSON_BASE64` secret.
 - **Instrumented UI tests (`androidTest/`):** No Android emulator / ADB in this build container.
+- **Self-update physical-device verification:** Silent vs confirmation `PackageInstaller` behavior, real resumable downloads, and `MY_PACKAGE_REPLACED` cleanup require physical Android 12–16 hardware.
+- **Signing cert discrepancy:** Local `debug.keystore` (`fa5a0ca1...`) differs from `.github/workflows/android-build.yml` (`05367dde...`); reconcile to one permanent keystore before publishing updates.
+- **Google Play policy caveat:** `REQUEST_INSTALL_PACKAGES` is restricted on Google Play; keep this self-updater strictly for GitHub Releases / sideloaded builds.
 - **Composite Firestore indexes:** Add `firestore.indexes.json` / Console indexes as dataset grows.
 
 ## Planned (Roadmap Phase 5–6)

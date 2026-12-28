@@ -5,6 +5,7 @@ import com.example.R
 import com.example.core.crypto.AndroidKeystoreE2eeProvider
 import com.example.core.crypto.MomentaE2eeManager
 import com.example.core.preferences.MomentaPreferences
+import com.example.core.update.MomentaUpdateManager
 import com.google.firebase.firestore.FirebaseFirestore
 
 /**
@@ -27,4 +28,5 @@ class MomentaContainer(context: Context) {
     val socialRepository: SocialRepository by lazy { SocialRepository(firestore, e2eeManager) }
     val mediaStorageRepository: MediaStorageRepository by lazy { MediaStorageRepository(appContext, firestore) }
     val assistant: MomentaAssistant by lazy { FirebaseMomentaAssistant() }
+    val updateManager: MomentaUpdateManager by lazy { MomentaUpdateManager(appContext, preferences) }
 }

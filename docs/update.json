@@ -1,0 +1,14 @@
+{
+  "packageName": "com.aistudio.momenta.lvngmt",
+  "versionCode": 1,
+  "versionName": "1.0",
+  "targetSdk": 37,
+  "minSupportedAndroidApi": 24,
+  "apkUrl": "https://github.com/a2hmed-cloud/MOMNTA/releases/download/v1.0/MOMENTA-v1.0.apk",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "sizeBytes": 1,
+  "releaseNotes": "Template manifest. Replace with scripts/generate_update_manifest.sh output from a signed GitHub Release APK.",
+  "releaseNotesAr": "نموذج ملف تحديث. استبدله بمخرجات scripts/generate_update_manifest.sh لإصدار موقّع على GitHub Releases.",
+  "releaseNotesArEg": "نموذج ملف تحديث. استبدله بمخرجات scripts/generate_update_manifest.sh لإصدار موقّع على GitHub Releases.",
+  "publishedAt": "2026-12-28T00:00:00Z"
+}

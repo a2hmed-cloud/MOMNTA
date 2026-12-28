@@ -37,6 +37,7 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     private var pendingMomentId by mutableStateOf<String?>(null)
+    private lateinit var container: MomentaContainer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,7 +52,7 @@ class MainActivity : ComponentActivity() {
         )
 
         extractDeepLink(intent)
-        val container = MomentaContainer(applicationContext)
+        container = MomentaContainer(applicationContext)
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -137,6 +138,20 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::container.isInitialized) {
+            container.updateManager.onAppForegrounded()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::container.isInitialized) {
+            container.updateManager.refreshPermissionSnapshot()
         }
     }
 

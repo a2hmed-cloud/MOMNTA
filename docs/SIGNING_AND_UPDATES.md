@@ -59,5 +59,8 @@ VERSION_CODE=$(( GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT ))
 - `DEBUG_KEYSTORE_BASE64` — base64-encoded contents of the approved `debug.keystore` (matching baseline SHA-1/SHA-256 above)
 - Optional (for tagged production releases only): `RELEASE_KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`
 
-### Remote Baseline Verification Caveat
-This cloud workspace has **no `.git` remote or GitHub API token**, so the previously published GitHub Actions run (`52173471250`) and artifact (`18002020984`) could **not** be downloaded or inspected directly here. Confirm in GitHub Actions logs that the previously installed APK matches the SHA-1/SHA-256 baseline above before pushing updates.
+### Remote Baseline Verification Caveat & Discrepancy Alert
+This cloud workspace has **no `.git` remote or GitHub API token**, so the previously published GitHub Actions run (`52173471250`) and artifact (`18002020984`) could **not** be downloaded or inspected directly here.
+
+> **IMPORTANT:** `.github/workflows/android-build.yml` currently pins SHA-1 `61001ab8b190ecb0916a2b1c922507ddf39b833d` / SHA-256 `05367ddeef5aeb757b3912534c4913e77f57767a4b0a52f42d01c0f99a2d8dfc`, which differs from the local workspace `debug.keystore` and `app/google-services.json` baseline (`AF:CA:FC:F9...` / `FA:5A:0C:A1...`). Confirm which single permanent keystore matches your installed devices before publishing self-updates. See `docs/AUTO_UPDATE_ARCHITECTURE.md` for full pre-install verification details and Google Play policy notes.
+

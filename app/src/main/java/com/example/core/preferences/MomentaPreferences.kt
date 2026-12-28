@@ -3,13 +3,17 @@ package com.example.core.preferences
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.core.common.AppLanguage
 import com.example.core.common.AppLanguageMode
 import com.example.core.designsystem.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import java.util.Locale
 
@@ -19,6 +23,13 @@ class MomentaPreferences(private val context: Context) {
     private val keyLanguageMode = stringPreferencesKey("app_language_mode")
     private val keyLegacyLanguage = stringPreferencesKey("app_language")
     private val keyThemeMode = stringPreferencesKey("app_theme_mode")
+
+    // Automatic update preferences (battery-safe cooldown + cached manifest + Wi-Fi default)
+    private val keyUpdateAllowMobileData = booleanPreferencesKey("update_allow_mobile_data")
+    private val keyUpdateLastCheckEpochMs = longPreferencesKey("update_last_check_epoch_ms")
+    private val keyUpdateCachedManifestJson = stringPreferencesKey("update_cached_manifest_json")
+    private val keyUpdateCachedEtag = stringPreferencesKey("update_cached_etag")
+    private val keyUpdateDismissedVersion = intPreferencesKey("update_dismissed_version_code")
 
     val languageMode: Flow<AppLanguageMode> = context.momentaPrefs.data.map { prefs ->
         val rawMode = prefs[keyLanguageMode]
@@ -41,6 +52,44 @@ class MomentaPreferences(private val context: Context) {
 
     val themeMode: Flow<ThemeMode> = context.momentaPrefs.data.map { prefs ->
         ThemeMode.fromCode(prefs[keyThemeMode])
+    }
+
+    val updateAllowMobileData: Flow<Boolean> = context.momentaPrefs.data.map { prefs ->
+        prefs[keyUpdateAllowMobileData] ?: false
+    }
+
+    val updateLastCheckEpochMs: Flow<Long> = context.momentaPrefs.data.map { prefs ->
+        prefs[keyUpdateLastCheckEpochMs] ?: 0L
+    }
+
+    val updateCachedManifestJson: Flow<String?> = context.momentaPrefs.data.map { prefs ->
+        prefs[keyUpdateCachedManifestJson]
+    }
+
+    val updateDismissedVersionCode: Flow<Int> = context.momentaPrefs.data.map { prefs ->
+        prefs[keyUpdateDismissedVersion] ?: 0
+    }
+
+    suspend fun getUpdateCachedEtag(): String? = context.momentaPrefs.data.first()[keyUpdateCachedEtag]
+
+    suspend fun setUpdateAllowMobileData(allow: Boolean) {
+        context.momentaPrefs.edit { it[keyUpdateAllowMobileData] = allow }
+    }
+
+    suspend fun setUpdateCheckResult(epochMs: Long, manifestJson: String?, etag: String?) {
+        context.momentaPrefs.edit { prefs ->
+            prefs[keyUpdateLastCheckEpochMs] = epochMs
+            if (!manifestJson.isNullOrBlank()) {
+                prefs[keyUpdateCachedManifestJson] = manifestJson
+            }
+            if (!etag.isNullOrBlank()) {
+                prefs[keyUpdateCachedEtag] = etag
+            }
+        }
+    }
+
+    suspend fun setUpdateDismissedVersionCode(versionCode: Int) {
+        context.momentaPrefs.edit { it[keyUpdateDismissedVersion] = versionCode }
     }
 
     suspend fun setLanguageMode(mode: AppLanguageMode) {

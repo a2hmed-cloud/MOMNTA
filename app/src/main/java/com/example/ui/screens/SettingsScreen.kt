@@ -55,6 +55,7 @@ import com.example.core.designsystem.EditorialPrimaryButton
 import com.example.core.designsystem.EditorialSecondaryButton
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.ThemeMode
+import com.example.core.update.UpdateUiState
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
 
@@ -73,6 +74,14 @@ fun SettingsScreen(
     onSaveProfile: (String, String, String, AppLanguage, List<String>) -> Unit,
     onSavePrivacy: (String, String, Boolean) -> Unit,
     onOpenNotificationPrefs: () -> Unit = {},
+    updateState: UpdateUiState? = null,
+    onCheckUpdates: () -> Unit = {},
+    onToggleUpdateMobileData: (Boolean) -> Unit = {},
+    onStartOrRetryUpdateDownload: () -> Unit = {},
+    onCancelUpdateDownload: () -> Unit = {},
+    onInstallUpdateNow: () -> Unit = {},
+    onConfirmUpdateInAndroid: (android.content.Intent?) -> Unit = {},
+    onOpenUnknownSources: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val palette = MomentaColors.current
@@ -324,6 +333,23 @@ fun SettingsScreen(
                     text = "Private account: ${privateInfo!!.email}",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.secondaryText
+                )
+            }
+
+            if (updateState != null) {
+                Spacer(Modifier.height(22.dp))
+                HorizontalDivider(color = palette.border)
+                Spacer(Modifier.height(18.dp))
+                UpdateSettingsCard(
+                    state = updateState,
+                    language = currentLanguage,
+                    onCheckNow = onCheckUpdates,
+                    onToggleMobileData = onToggleUpdateMobileData,
+                    onStartOrRetryDownload = onStartOrRetryUpdateDownload,
+                    onCancelDownload = onCancelUpdateDownload,
+                    onInstallNow = onInstallUpdateNow,
+                    onConfirmInAndroid = onConfirmUpdateInAndroid,
+                    onOpenUnknownSources = onOpenUnknownSources
                 )
             }
 

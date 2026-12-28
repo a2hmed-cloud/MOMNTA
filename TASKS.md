@@ -72,4 +72,13 @@ Statuses distinguish **Done & Verified**, **Implemented (External Deploy/Test Pe
 - [x] **Genuine End-to-End Encryption (`TINK_HPKE_V1`):** Google Tink `tink-android:1.24.0` (Apache-2.0) HPKE (RFC 9180) + Ed25519 + Android Keystore (`AndroidKeysetManager`), TOFU key-change warning banner, 60-digit safety number dialog, idempotent `clientMessageId` offline retry queue, `docs/E2EE_ARCHITECTURE.md`, and `MomentaE2eeTest` (10/10 invariants)
 - [x] Updated `firestore.rules` (including `/users/{uid}/e2eDevices/{deviceId}`, ciphertext-only enforcement, and anti-downgrade) deployed live via `fax.DeployRules`; emulator test re-run pending `@firebase/rules-unit-testing` install
 
-
+## Silent-Capable Automatic Update System
+- [x] Static GitHub Pages manifest discovery (`update.json`, ETag conditional GET, 6-hour cooldown, once-per-session dedup, NO WorkManager polling/services/wake locks) + manual check in Settings
+- [x] Resumable HTTPS APK downloader in `filesDir/updates/` with manual redirect-hop host allowlist validation, 250 MB cap, existing-APK SHA-256 reuse, and Wi-Fi default + mobile data toggle
+- [x] Fail-closed pre-install verifier (`ApkSecurityVerifier`: exact size, streaming SHA-256, package match, anti-downgrade, dual cert pinning matching BOTH running app cert and pinned allowlist)
+- [x] Native `PackageInstaller` silent-capable path (`USER_ACTION_NOT_REQUIRED` on API 31+, `setRequestUpdateOwnership(true)` on API 34+, honest eligibility evaluation, graceful `STATUS_PENDING_USER_ACTION` confirmation fallback)
+- [x] Warm Editorial `UpdateSettingsCard` & non-blocking `UpdateReadyBanner` localized in `en`, `ar`, and `ar-EG`
+- [x] `docs/update.json`, `scripts/generate_update_manifest.sh`, `.github/workflows/publish-update.yml`, `docs/AUTO_UPDATE_ARCHITECTURE.md`
+- [x] `MomentaUpdateSystemTest` unit test suite covering manifest, URL/redirect, cooldown, network, cryptographic verification, silent eligibility matrix, and downloader reuse/cleanup
+- [ ] Reconcile signing certificate SHA-256 discrepancy between local `debug.keystore` (`fa5a0ca1...`) and `.github/workflows/android-build.yml` (`05367dde...`) and set `MOMENTA_EXPECTED_CERT_SHA256`
+- [ ] Enable GitHub Pages (`gh-pages` branch) and run physical-device verification checklist in `docs/AUTO_UPDATE_ARCHITECTURE.md`

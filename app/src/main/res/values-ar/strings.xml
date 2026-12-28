@@ -99,4 +99,36 @@
     <string name="action_cancel">إلغاء</string>
     <string name="action_save_changes">حفظ</string>
     <string name="action_sign_out">تسجيل الخروج</string>
+
+    <!-- App Updates -->
+    <string name="update_section_title">تحديثات التطبيق</string>
+    <string name="update_current_version">الإصدار الحالي: %1$s (%2$d)</string>
+    <string name="update_available_version">الإصدار المتاح: %1$s (%2$d)</string>
+    <string name="update_check_now">التحقق من التحديثات</string>
+    <string name="update_checking">جارٍ التحقق من التحديثات…</string>
+    <string name="update_up_to_date">تطبيق MOMENTA محدّث إلى آخر إصدار.</string>
+    <string name="update_waiting_wifi">بانتظار شبكة Wi-Fi للتنزيل (%1$s).</string>
+    <string name="update_downloading">جارٍ تنزيل التحديث… %1$s / %2$s</string>
+    <string name="update_verifying">جارٍ التحقق من البصمة الرقمية وشهادة التوقيع…</string>
+    <string name="update_verified_badge">تم التحقق: SHA-256 وشهادة التوقيع ومنع الرجوع لإصدار أقدم</string>
+    <string name="update_release_notes">ملاحظات الإصدار</string>
+    <string name="update_mobile_data_label">السماح بالتنزيل عبر بيانات الهاتف</string>
+    <string name="update_mobile_data_hint">يُستخدم Wi-Fi افتراضياً لتوفير البيانات والبطارية.</string>
+    <string name="update_silent_eligible">هذا الجهاز مؤهل للتحديث الصامت عندما يسمح نظام Android.</string>
+    <string name="update_reason_api_old">يتطلب التحديث الصامت Android 12 أو أحدث. سيطلب Android تأكيدك.</string>
+    <string name="update_reason_unknown_apps">اسمح لتطبيق MOMENTA بتثبيت التطبيقات غير المعروفة لإتمام التحديثات.</string>
+    <string name="update_reason_missing_perm">إذن التحديث الصامت غير متاح. سيُطلب منك التأكيد يدوياً.</string>
+    <string name="update_reason_target_sdk">يتطلب هذا الإصدار تأكيد Android قبل التثبيت.</string>
+    <string name="update_reason_installer">أول تحديث جانبي يتطلب تأكيد Android لأن تطبيقاً آخر قام بتثبيت MOMENTA.</string>
+    <string name="update_installing_silent">جارٍ طلب التحديث الصامت عبر Android PackageInstaller…</string>
+    <string name="update_installing_confirm">جارٍ تجهيز نافذة التثبيت الرسمية من Android…</string>
+    <string name="update_installed">تم التحديث إلى الإصدار %1$s.</string>
+    <string name="update_allow_unknown_sources">السماح بالتثبيت من MOMENTA</string>
+    <string name="update_install_now">تثبيت التحديث</string>
+    <string name="update_confirm_android">التأكيد عبر Android</string>
+    <string name="update_download_now">تنزيل التحديث</string>
+    <string name="update_resume_retry">استكمال / إعادة المحاولة</string>
+    <string name="update_later">لاحقاً</string>
+    <string name="update_banner_ready_title">التحديث %1$s مُتحقق منه وجاهز</string>
+    <string name="update_banner_confirm_title">أكّد تحديث MOMENTA إلى %1$s</string>
 </resources>

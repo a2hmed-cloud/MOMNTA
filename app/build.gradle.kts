@@ -30,12 +30,32 @@ android {
     val momentaAppLinksHost = providers.gradleProperty("MOMENTA_APP_LINKS_HOST")
       .orElse("momenta-gateway.vercel.app")
       .get()
+    val momentaUpdateManifestUrl = providers.gradleProperty("MOMENTA_UPDATE_MANIFEST_URL")
+      .orElse("https://a2hmed-cloud.github.io/MOMNTA/update.json")
+      .get()
+    val momentaUpdateManifestHosts = providers.gradleProperty("MOMENTA_UPDATE_MANIFEST_HOSTS")
+      .orElse("a2hmed-cloud.github.io")
+      .get()
+    val momentaUpdateApkHosts = providers.gradleProperty("MOMENTA_UPDATE_APK_HOSTS")
+      .orElse("github.com,objects.githubusercontent.com,release-assets.githubusercontent.com")
+      .get()
+    // Pinned trusted signing certificate SHA-256 digests (lowercase hex, no colons).
+    // Includes the verified local keystore digest and the GitHub Actions pinned digest.
+    // Runtime verification also requires exact match with the running installed app's certificate.
+    val momentaTrustedCertSha256 = providers.gradleProperty("MOMENTA_TRUSTED_CERT_SHA256")
+      .orElse("fa5a0ca19b700f07b8fe887bea6d10d49f52a099854e00f0ad9e5c7b6c464bc8,05367ddeef5aeb757b3912534c4913e77f57767a4b0a52f42d01c0f99a2d8dfc")
+      .get()
 
     versionCode = momentaVersionCode
     versionName = momentaVersionName
     manifestPlaceholders["momentaAppLinksHost"] = momentaAppLinksHost
     buildConfigField("String", "APP_LINKS_HOST", "\"$momentaAppLinksHost\"")
     buildConfigField("String", "APP_LINKS_BASE_URL", "\"https://$momentaAppLinksHost\"")
+    buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$momentaUpdateManifestUrl\"")
+    buildConfigField("String", "UPDATE_ALLOWED_MANIFEST_HOSTS", "\"$momentaUpdateManifestHosts\"")
+    buildConfigField("String", "UPDATE_ALLOWED_APK_HOSTS", "\"$momentaUpdateApkHosts\"")
+    buildConfigField("String", "TRUSTED_SIGNING_CERT_SHA256", "\"$momentaTrustedCertSha256\"")
+    buildConfigField("int", "TARGET_SDK_INT_COMPAT", "37")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
