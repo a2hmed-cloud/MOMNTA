@@ -114,6 +114,23 @@ describe("MOMENTA Cloud Functions helpers", async () => {
     assert.equal(publicPayload.isPrivate, "false");
     assert.equal(publicPayload.title, "Open Sketchbook");
     assert.equal(publicPayload.body, "A new note was added");
+    assert.equal(publicPayload.momentId, "m_pub");
+    assert.equal(publicPayload.conversationId, "");
+    assert.equal(publicPayload.channelId, "momenta_living_moments");
+
+    const messagePayload = helpers.buildSafeNotificationPayload({
+      kind: "MESSAGE",
+      title: "Message from Alice",
+      body: "Secret E2EE message preview",
+      targetId: "dm_alice_bob",
+      isPublicTarget: true,
+    });
+    assert.equal(messagePayload.isPrivate, "true");
+    assert.equal(messagePayload.title, "MOMENTA");
+    assert.ok(!messagePayload.body.includes("Secret"));
+    assert.equal(messagePayload.momentId, "");
+    assert.equal(messagePayload.conversationId, "dm_alice_bob");
+    assert.equal(messagePayload.channelId, "momenta_messages");
   });
 
   it("includes ONLY explicitly APPROVED contributions in archiveSnapshot partition", () => {

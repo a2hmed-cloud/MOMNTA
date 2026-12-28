@@ -270,6 +270,15 @@ service cloud.firestore {
              isValidServerTs(data.createdAt);
     }
 
+    function isValidFollow(data) {
+      return data.followerId is string && data.followerId.size() > 0 && data.followerId.size() <= 128 &&
+             data.targetId is string && data.targetId.size() > 0 && data.targetId.size() <= 128 &&
+             data.followerId != data.targetId &&
+             isOptString(data, 'followerName', 60) &&
+             isOptString(data, 'targetName', 60) &&
+             isValidServerTs(data.createdAt);
+    }
+
     function isValidReport(data) {
       return data.reporterId is string && data.reporterId.size() > 0 && data.reporterId.size() <= 128 &&
              data.targetType in ['MOMENT', 'CONTRIBUTION', 'USER', 'MESSAGE'] &&
@@ -302,20 +311,43 @@ service cloud.firestore {
              isValidServerTs(data.updatedAt);
     }
 
+    function isValidConversationMedia(data) {
+      return data.ownerId is string && data.ownerId.size() > 0 && data.ownerId.size() <= 128 &&
+             data.conversationId is string && data.conversationId.size() > 0 && data.conversationId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
+             data.ownerId in data.memberUids &&
+             data.mediaKind in ['IMAGE', 'AUDIO'] &&
+             data.contentType in ['application/octet-stream', 'image/jpeg', 'image/webp', 'audio/mp4', 'audio/m4a', 'audio/aac'] &&
+             data.encrypted is bool &&
+             (!data.encrypted || data.contentType == 'application/octet-stream') &&
+             data.sizeBytes is int && data.sizeBytes > 0 && data.sizeBytes <= 500000 &&
+             data.dataBase64 is string && data.dataBase64.size() > 0 && data.dataBase64.size() <= 700000 &&
+             isValidServerTs(data.createdAt);
+    }
+
     function isValidMessage(data) {
       return data.conversationId is string && data.conversationId.size() > 0 && data.conversationId.size() <= 128 &&
              data.senderId is string && data.senderId.size() > 0 && data.senderId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 60 &&
-             data.body is string && data.body.size() >= 1 && data.body.size() <= 2000 &&
+             data.body is string && data.body.size() <= 2000 && (
+               data.body.size() >= 1 ||
+               ('mediaId' in data && data.mediaId is string && data.mediaId.size() > 0 && 'messageType' in data && data.messageType in ['IMAGE', 'AUDIO'])
+             ) &&
              data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
              data.senderId in data.memberUids &&
              isBoundedStringList(data.readByUids, 10) &&
-             (!('messageType' in data) || data.messageType in ['TEXT', 'MOMENT_SHARE']) &&
+             (!('messageType' in data) || data.messageType in ['TEXT', 'MOMENT_SHARE', 'IMAGE', 'AUDIO']) &&
              isOptString(data, 'sharedMomentId', 128) &&
              isOptString(data, 'sharedMomentTitle', 120) &&
              isOptString(data, 'sharedMomentType', 40) &&
              (!('sharedMomentVisibility' in data) || data.sharedMomentVisibility in ['PUBLIC', 'CONNECTIONS', 'INVITE_ONLY']) &&
              (!('sharedRipple' in data) || data.sharedRipple is bool) &&
+             isOptString(data, 'mediaId', 128) &&
+             (!('mediaKind' in data) || data.mediaKind in ['IMAGE', 'AUDIO']) &&
+             (!('mediaMimeType' in data) || data.mediaMimeType in ['image/jpeg', 'image/webp', 'audio/mp4', 'audio/m4a', 'audio/aac', 'application/octet-stream']) &&
+             (!('mediaDurationMs' in data) || (data.mediaDurationMs is int && data.mediaDurationMs >= 0 && data.mediaDurationMs <= 300000)) &&
+             (!('mediaWidth' in data) || (data.mediaWidth is int && data.mediaWidth >= 0 && data.mediaWidth <= 8192)) &&
+             (!('mediaHeight' in data) || (data.mediaHeight is int && data.mediaHeight >= 0 && data.mediaHeight <= 8192)) &&
              (!('encrypted' in data) || data.encrypted is bool) &&
              isOptString(data, 'encryptionProtocol', 40) &&
              isOptString(data, 'senderDeviceId', 128) &&
@@ -324,7 +356,7 @@ service cloud.firestore {
              isOptString(data, 'signature', 1024) &&
              isOptString(data, 'clientMessageId', 128) &&
              (!('encrypted' in data) || data.encrypted == false || (
-               data.body == '[Encrypted message]' &&
+               data.body in ['[Encrypted message]', '[Encrypted image]', '[Encrypted voice note]'] &&
                data.encryptionProtocol == 'TINK_HPKE_V1' &&
                data.senderDeviceId is string && data.senderDeviceId.size() > 0 &&
                data.senderSigningKeyFp is string && data.senderSigningKeyFp.size() == 64 &&
@@ -561,9 +593,11 @@ service cloud.firestore {
                           existing().contributionCount > 0 &&
                           incoming().contributionCount == existing().contributionCount - 1 &&
                           canViewMomentData(existing())) ||
-                         // Action 6: Ripple remix counter increment
+                         // Action 6: Ripple remix counter increment or safe decrement on Ripple deletion
                          (incoming().diff(existing()).affectedKeys().hasOnly(['remixCount', 'updatedAt']) &&
-                          incoming().remixCount == existing().remixCount + 1 &&
+                          incoming().remixCount is int && incoming().remixCount >= 0 &&
+                          (incoming().remixCount == existing().remixCount + 1 ||
+                           (existing().remixCount > 0 && incoming().remixCount == existing().remixCount - 1)) &&
                           canViewMomentData(existing()))
                        );
 
@@ -758,6 +792,26 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(blockId) && existing().blockerId == request.auth.uid;
     }
 
+    // --- /follows/{followId} ---
+    match /follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId) && (
+        existing().followerId == request.auth.uid || existing().targetId == request.auth.uid
+      );
+      allow list: if isSignedIn() && (
+        existing().followerId == request.auth.uid || existing().targetId == request.auth.uid
+      );
+      allow create: if isSignedIn() &&
+                       isValidId(followId) &&
+                       followId == incoming().followerId + '_' + incoming().targetId &&
+                       incoming().followerId == request.auth.uid &&
+                       isNotBlocked(incoming().followerId, incoming().targetId) &&
+                       incoming().keys().hasAll(['followerId', 'targetId', 'createdAt']) &&
+                       incoming().keys().hasOnly(['followerId', 'targetId', 'followerName', 'targetName', 'createdAt']) &&
+                       isValidFollow(incoming());
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(followId) && existing().followerId == request.auth.uid;
+    }
+
     // --- /reports/{reportId} ---
     match /reports/{reportId} {
       allow get: if isSignedIn() && isValidId(reportId) && existing().reporterId == request.auth.uid;
@@ -804,7 +858,7 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'encrypted', 'encryptionProtocol', 'senderDeviceId', 'senderSigningKeyFp', 'cipherEnvelopes', 'signature', 'clientMessageId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'mediaId', 'mediaKind', 'mediaMimeType', 'mediaDurationMs', 'mediaWidth', 'mediaHeight', 'encrypted', 'encryptionProtocol', 'senderDeviceId', 'senderSigningKeyFp', 'cipherEnvelopes', 'signature', 'clientMessageId', 'createdAt']) &&
                          isValidMessage(incoming());
 
         allow update: if isSignedIn() &&
@@ -816,6 +870,28 @@ service cloud.firestore {
                          incoming().memberUids == existing().memberUids &&
                          incoming().createdAt == existing().createdAt &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['readByUids']);
+      }
+
+      // Encrypted or compressed chat media payloads (images & voice notes)
+      match /media/{mediaId} {
+        allow get: if isSignedIn() && isValidId(mediaId) && request.auth.uid in existing().memberUids;
+        allow list: if false;
+
+        allow create: if isSignedIn() &&
+                         isValidId(mediaId) &&
+                         exists(/databases/$(database)/documents/conversations/$(conversationId)) &&
+                         request.auth.uid in get(/databases/$(database)/documents/conversations/$(conversationId)).data.memberUids &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().conversationId == conversationId &&
+                         request.auth.uid in incoming().memberUids &&
+                         (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
+                         incoming().keys().hasAll(['ownerId', 'conversationId', 'memberUids', 'mediaKind', 'contentType', 'encrypted', 'sizeBytes', 'dataBase64', 'createdAt']) &&
+                         incoming().keys().hasOnly(['ownerId', 'conversationId', 'memberUids', 'mediaKind', 'contentType', 'encrypted', 'sizeBytes', 'dataBase64', 'createdAt']) &&
+                         isValidConversationMedia(incoming());
+
+        allow update: if false;
+
+        allow delete: if isSignedIn() && isValidId(mediaId) && existing().ownerId == request.auth.uid;
       }
     }
   }

@@ -178,12 +178,67 @@ class MediaStorageRepository(
         ) : UploadOutcome
     }
 
+    data class CompressedImageData(
+        val bytes: ByteArray,
+        val width: Int,
+        val height: Int,
+        val contentType: String = "image/jpeg"
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is CompressedImageData) return false
+            return bytes.contentEquals(other.bytes) &&
+                width == other.width &&
+                height == other.height &&
+                contentType == other.contentType
+        }
+
+        override fun hashCode(): Int {
+            var result = bytes.contentHashCode()
+            result = 31 * result + width
+            result = 31 * result + height
+            result = 31 * result + contentType.hashCode()
+            return result
+        }
+    }
+
     private data class CompressedImage(
         val bytes: ByteArray,
         val width: Int,
         val height: Int,
         val contentType: String = "image/jpeg"
     )
+
+    suspend fun compressImageForChat(
+        localUri: Uri,
+        maxBytes: Int = com.example.core.crypto.ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES
+    ): Result<CompressedImageData> = withContext(Dispatchers.IO) {
+        try {
+            val c = compressImage(localUri, maxOutputBytes = maxBytes)
+            cleanupPickedCacheFile(localUri)
+            Result.success(
+                CompressedImageData(
+                    bytes = c.bytes,
+                    width = c.width,
+                    height = c.height,
+                    contentType = c.contentType
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: OutOfMemoryError) {
+            memoryCache.evictAll()
+            Result.failure(
+                StorageUploadException(
+                    reason = StorageUploadFailureReason.INVALID_IMAGE,
+                    userMessage = "Not enough memory to process this photo. Please pick a smaller image.",
+                    cause = e
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun uploadMomentCover(
         momentId: String,
@@ -468,7 +523,7 @@ class MediaStorageRepository(
         }
     }
 
-    private fun compressImage(uri: Uri): CompressedImage {
+    private fun compressImage(uri: Uri, maxOutputBytes: Int = MAX_RAW_UPLOAD_BYTES): CompressedImage {
         val (sourceFile, isTempCopy) = materializeToLocalFile(uri)
         try {
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -513,7 +568,7 @@ class MediaStorageRepository(
                             val compressedOk = scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
                             if (!compressedOk) continue
                             val bytes = out.toByteArray()
-                            if (bytes.size in 1..MAX_RAW_UPLOAD_BYTES) {
+                            if (bytes.size in 1..maxOutputBytes) {
                                 return CompressedImage(
                                     bytes = bytes,
                                     width = scaled.width,

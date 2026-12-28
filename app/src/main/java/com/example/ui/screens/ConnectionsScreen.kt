@@ -66,12 +66,15 @@ import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.MomentaWindowClass
 import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
+import android.graphics.Bitmap
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
+import com.example.domain.model.FollowEdge
 import com.example.domain.model.Moment
 import com.example.domain.model.UserProfile
+import java.io.File
 
 @Composable
 fun ConnectionsScreen(
@@ -79,12 +82,15 @@ fun ConnectionsScreen(
     currentUserId: String,
     connections: List<ConnectionEdge>,
     blocks: List<BlockRecord>,
+    following: List<FollowEdge> = emptyList(),
     directoryProfiles: List<UserProfile>,
     conversations: List<Conversation>,
     shareableMoments: List<Moment> = emptyList(),
     onAcceptRequest: (String) -> Unit,
     onRemoveConnection: (String) -> Unit,
     onSendRequest: (UserProfile) -> Unit,
+    onFollowUser: (String, String) -> Unit = { _, _ -> },
+    onUnfollowUser: (String) -> Unit = {},
     onBlockUser: (String) -> Unit,
     onUnblockUser: (String) -> Unit,
     onMessageUser: (String, String) -> Unit,
@@ -94,6 +100,10 @@ fun ConnectionsScreen(
     selectedConversationMessages: List<ChatMessage> = emptyList(),
     onSelectConversationForSplit: (String?) -> Unit = {},
     onSendSplitMessage: (Conversation, String) -> Unit = { _, _ -> },
+    onSendSplitImageMessage: (Conversation, String, String) -> Unit = { _, _, _ -> },
+    onSendSplitVoiceMessage: (Conversation, String, Long, String) -> Unit = { _, _, _, _ -> },
+    onLoadChatImageBitmap: suspend (ChatMessage) -> Bitmap? = { null },
+    onLoadChatAudioFile: suspend (ChatMessage, File) -> File? = { _, _ -> null },
     onRetrySplitMessage: (Conversation, ChatMessage) -> Unit = { _, _ -> },
     onShareMomentInSplit: (Conversation, Moment, String) -> Unit = { _, _, _ -> },
     onMarkSplitRead: (String, List<ChatMessage>) -> Unit = { _, _ -> },
@@ -110,7 +120,8 @@ fun ConnectionsScreen(
     var conversationQuery by remember { mutableStateOf("") }
     var showNewGroupDialog by remember { mutableStateOf(false) }
 
-    val blockedIds = blocks.map { it.blockedId }.toSet()
+    val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
+    val followedIds = remember(following) { following.map { it.targetId }.toSet() }
     val pendingIncoming = connections.filter { it.status == "PENDING" && it.targetId == currentUserId }
     val accepted = connections.filter { it.status == "ACCEPTED" }
     val connectedOrPendingIds = connections.flatMap { it.memberUids }.toSet()
@@ -301,11 +312,31 @@ fun ConnectionsScreen(
                                                     Text(profile.bio, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 2)
                                                 }
                                             }
-                                            IconButton(
-                                                onClick = { onSendRequest(profile) },
-                                                modifier = Modifier.testTag("connect_btn_${profile.userId}")
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                                             ) {
-                                                Icon(Icons.Outlined.PersonAdd, contentDescription = "Request connection", tint = palette.mutedPurple)
+                                                val isFollowing = profile.userId in followedIds
+                                                EditorialChip(
+                                                    label = if (isFollowing) {
+                                                        stringResource(R.string.action_following)
+                                                    } else {
+                                                        stringResource(R.string.action_follow)
+                                                    },
+                                                    selected = isFollowing,
+                                                    accentColor = palette.neutralAccent,
+                                                    onClick = {
+                                                        if (isFollowing) onUnfollowUser(profile.userId)
+                                                        else onFollowUser(profile.userId, profile.displayName)
+                                                    },
+                                                    modifier = Modifier.testTag("follow_btn_${profile.userId}")
+                                                )
+                                                IconButton(
+                                                    onClick = { onSendRequest(profile) },
+                                                    modifier = Modifier.testTag("connect_btn_${profile.userId}")
+                                                ) {
+                                                    Icon(Icons.Outlined.PersonAdd, contentDescription = "Request connection", tint = palette.mutedPurple)
+                                                }
                                             }
                                         }
                                     }
@@ -524,6 +555,7 @@ fun ConnectionsScreen(
                         subtitle = if (isArabic) "اختر محادثة من القائمة لعرض الرسائل ومشاركة اللحظات." else "Pick a conversation on the side to read and reply."
                     )
                 } else {
+                    val splitPeerId = activeConv.takeIf { !it.isGroupConversation }?.memberUids?.firstOrNull { it != currentUserId }
                     ConversationScreen(
                         isArabic = isArabic,
                         currentUserId = currentUserId,
@@ -540,7 +572,13 @@ fun ConnectionsScreen(
                         onLoadPeerVerification = onLoadPeerVerification,
                         onMarkPeerVerified = onMarkPeerVerified,
                         onReportUser = onReportUser,
-                        onBlockUser = onBlockUser
+                        onBlockUser = onBlockUser,
+                        onUnblockUser = onUnblockUser,
+                        isPeerBlocked = splitPeerId != null && splitPeerId in blockedIds,
+                        onSendImageMessage = { uri, caption -> onSendSplitImageMessage(activeConv, uri, caption) },
+                        onSendVoiceMessage = { path, dur, caption -> onSendSplitVoiceMessage(activeConv, path, dur, caption) },
+                        onLoadChatImageBitmap = onLoadChatImageBitmap,
+                        onLoadChatAudioFile = onLoadChatAudioFile
                     )
                 }
             }

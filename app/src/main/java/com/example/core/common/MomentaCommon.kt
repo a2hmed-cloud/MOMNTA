@@ -161,6 +161,36 @@ fun sanitizeFirestoreId(raw: String): String =
 
 private val SAFE_MOMENT_ID_REGEX = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
 
+sealed interface MomentaDeepLinkTarget {
+    data class MomentTarget(val momentId: String) : MomentaDeepLinkTarget
+    data class ConversationTarget(val conversationId: String) : MomentaDeepLinkTarget
+}
+
+fun extractDeepLinkTarget(
+    scheme: String?,
+    host: String?,
+    pathSegments: List<String>?,
+    expectedHost: String
+): MomentaDeepLinkTarget? {
+    if (scheme.isNullOrBlank() || host.isNullOrBlank()) return null
+    val segments = pathSegments.orEmpty()
+    val momentCandidate = extractMomentIdFromDeepLinkUri(scheme, host, pathSegments, expectedHost)
+    if (momentCandidate != null) {
+        return MomentaDeepLinkTarget.MomentTarget(momentCandidate)
+    }
+    val convCandidate = when {
+        scheme.equals("momenta", ignoreCase = true) && host.equals("conversation", ignoreCase = true) ->
+            segments.firstOrNull()
+        scheme.equals("https", ignoreCase = true) &&
+            host.equals(expectedHost, ignoreCase = true) &&
+            segments.size >= 2 &&
+            segments[0] == "conversation" ->
+            segments[1]
+        else -> null
+    }?.trim()?.takeIf { SAFE_MOMENT_ID_REGEX.matches(it) }
+    return convCandidate?.let { MomentaDeepLinkTarget.ConversationTarget(it) }
+}
+
 /**
  * Parses both MOMENTA custom-scheme deep links (momenta://moment/{id}) and
  * verified HTTPS Smart Links (https://{expectedHost}/moment/{id}).

@@ -131,4 +131,21 @@
     <string name="update_later">بعدين</string>
     <string name="update_banner_ready_title">التحديث %1$s جاهز وآمن</string>
     <string name="update_banner_confirm_title">أكّد تحديث MOMENTA لـ %1$s</string>
+
+    <!-- Chat Media, Social Actions & Delete Content -->
+    <string name="chat_attach_image">ابعت صورة</string>
+    <string name="chat_record_voice">سجّل رسالة صوتية</string>
+    <string name="chat_blocked_banner">إنت عامل حظر للشخص ده. فك الحظر عشان تكمّل الكلام.</string>
+    <string name="action_follow">متابعة</string>
+    <string name="action_following">متابعه</string>
+    <string name="action_block_user">حظر المستخدم</string>
+    <string name="action_unblock_user">فك الحظر</string>
+    <string name="action_delete_moment">احذف اللحظة</string>
+    <string name="action_delete_ripple">احذف التفرّع</string>
+    <string name="delete_moment_confirm_title">تحذف نهائياً؟</string>
+    <string name="delete_moment_confirm_body">اللحظة دي وملفاتها هتتمسح نهائياً ومش هتقدر ترجعها.</string>
+    <string name="delete_ripple_confirm_body">التفرّع ده هيتمسح نهائياً من غير ما يأثّر على اللحظة الأصلية.</string>
+    <string name="notif_channel_messages_name">الرسايل</string>
+    <string name="notif_channel_moments_name">اللحظات الحية</string>
+    <string name="notif_redacted_body">عندك إشعار خاص جديد على MOMENTA.</string>
 </resources>

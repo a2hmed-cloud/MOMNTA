@@ -1,6 +1,11 @@
 package com.example.data.repository
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import android.util.Log
 import com.example.core.common.sanitizeFirestoreId
+import com.example.core.crypto.ChatMediaCrypto
 import com.example.core.crypto.DecryptResult
 import com.example.core.crypto.E2eeDevicePublicBundle
 import com.example.core.crypto.EncryptedChatEnvelope
@@ -13,6 +18,7 @@ import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
+import com.example.domain.model.FollowEdge
 import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentVisibility
@@ -24,12 +30,15 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -175,6 +184,29 @@ class SocialRepository(
         )
     }
 
+    fun observeFollowing(userId: String): Flow<List<FollowEdge>> = flow {
+        if (userId.isBlank()) {
+            emit(emptyList())
+            return@flow
+        }
+        val path = "follows"
+        emitAll(
+            db.collection("follows")
+                .whereEqualTo("followerId", userId)
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(FollowEdge::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    if (error.isPureCancellation()) throw error
+                    if (auth.currentUser?.uid == userId) {
+                        handleFirestoreError(error, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
         if (userId.isBlank()) {
             emit(emptyList())
@@ -265,23 +297,44 @@ class SocialRepository(
         }
 
         return when (result) {
-            is DecryptResult.Success -> msg.copy(
-                body = result.plaintext,
-                keyChangedWarning = result.keyChangedWarning,
-                decryptError = false,
-                deliveryStatus = MessageDeliveryStatus.SENT
-            )
-            is DecryptResult.KeyChanged -> msg.copy(
-                body = result.plaintext,
-                keyChangedWarning = true,
-                decryptError = false,
-                deliveryStatus = MessageDeliveryStatus.SENT
-            )
+            is DecryptResult.Success -> applyDecryptedPayload(msg, result.plaintext, result.keyChangedWarning)
+            is DecryptResult.KeyChanged -> applyDecryptedPayload(msg, result.plaintext, true)
             is DecryptResult.MissingSession,
             is DecryptResult.VerificationFailed,
             is DecryptResult.DecryptionFailed -> msg.copy(
                 body = "",
                 decryptError = true,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+        }
+    }
+
+    private fun applyDecryptedPayload(
+        msg: ChatMessage,
+        plaintext: String,
+        keyChangedWarning: Boolean
+    ): ChatMessage {
+        val mediaMeta = ChatMediaCrypto.ChatMediaEnvelopeMeta.tryParse(plaintext)
+        return if (mediaMeta != null) {
+            msg.copy(
+                body = mediaMeta.caption,
+                mediaId = mediaMeta.mediaId,
+                mediaKind = mediaMeta.mediaKind,
+                mediaMimeType = mediaMeta.mimeType,
+                mediaDurationMs = mediaMeta.durationMs,
+                mediaWidth = mediaMeta.width,
+                mediaHeight = mediaMeta.height,
+                mediaContentKeyB64 = mediaMeta.contentKeyBase64,
+                mediaIvB64 = mediaMeta.ivBase64,
+                keyChangedWarning = keyChangedWarning,
+                decryptError = false,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+        } else {
+            msg.copy(
+                body = plaintext,
+                keyChangedWarning = keyChangedWarning,
+                decryptError = false,
                 deliveryStatus = MessageDeliveryStatus.SENT
             )
         }
@@ -404,6 +457,51 @@ class SocialRepository(
         val path = "blocks/$blockId"
         return try {
             db.collection("blocks").document(blockId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun followUser(
+        followerName: String,
+        targetId: String,
+        targetName: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (targetId.isBlank() || targetId == uid) {
+            return Result.failure(IllegalArgumentException("Cannot follow yourself."))
+        }
+        val followId = sanitizeFirestoreId("${uid}_${targetId}")
+        val path = "follows/$followId"
+        return try {
+            db.collection("follows").document(followId).set(
+                mapOf(
+                    "followerId" to uid,
+                    "targetId" to targetId,
+                    "followerName" to followerName.trim().take(60),
+                    "targetName" to targetName.trim().take(60),
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun unfollowUser(targetId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val followId = sanitizeFirestoreId("${uid}_${targetId}")
+        val path = "follows/$followId"
+        return try {
+            db.collection("follows").document(followId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -603,7 +701,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message")
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId)
             } else {
                 docRef.set(
                     mapOf(
@@ -625,7 +723,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100))
+                notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100), safeMsgId)
             }
             Result.success(safeMsgId)
         } catch (e: CancellationException) {
@@ -719,7 +817,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message")
+                notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId)
             } else {
                 baseFields["body"] = preview
                 baseFields["encrypted"] = false
@@ -730,7 +828,7 @@ class SocialRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment")
+                notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment", safeMsgId)
             }
             Result.success(safeMsgId)
         } catch (e: CancellationException) {
@@ -758,18 +856,287 @@ class SocialRepository(
         }
     }
 
+    /**
+     * Uploads an image or voice note to `/conversations/{convId}/media/{mediaId}` and posts
+     * the corresponding chat message.
+     *
+     * On encrypted chats, media bytes are encrypted on-device with AES-256-GCM (AAD-bound to
+     * conversation, media, sender, and kind) and the AES content key + IV + caption are wrapped
+     * inside Tink HPKE + Ed25519 `cipherEnvelopes`. Zero plaintext media or metadata reaches
+     * Firestore or push notifications.
+     */
+    suspend fun sendMediaMessage(
+        conversation: Conversation,
+        senderName: String,
+        mediaKind: String,
+        rawBytes: ByteArray,
+        mimeType: String,
+        caption: String = "",
+        durationMs: Long = 0L,
+        width: Int = 0,
+        height: Int = 0,
+        clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}",
+        onProgress: (Float) -> Unit = {}
+    ): Result<String> {
+        val path = "conversations/${conversation.id}/media"
+        return try {
+            val uid = requireUserId()
+            require(mediaKind == ChatMediaCrypto.KIND_IMAGE || mediaKind == ChatMediaCrypto.KIND_AUDIO) {
+                "Unsupported chat media kind."
+            }
+            require(rawBytes.isNotEmpty() && rawBytes.size <= ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES) {
+                "Attachment must be between 1 byte and ${ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES / 1000} KB."
+            }
+            val safeSender = senderName.trim().take(60).ifBlank { "Member" }
+            val safeMsgId = sanitizeFirestoreId(clientMessageId)
+            val safeMediaId = sanitizeFirestoreId("med_$safeMsgId")
+            val cleanCaption = caption.trim().take(1000)
+
+            onProgress(0.15f)
+            val recipientUids = conversation.memberUids.filter { it != uid }
+            val manager = e2eeManager
+            val recipientBundles = if (manager != null) {
+                val collected = mutableListOf<E2eeDevicePublicBundle>()
+                recipientUids.forEach { collected.addAll(fetchDeviceBundlesForUser(it)) }
+                collected
+            } else emptyList()
+            val everyPeerHasBundle = manager != null && recipientUids.all { peerId ->
+                recipientBundles.any { it.userId == peerId }
+            }
+            if (conversation.encrypted && !everyPeerHasBundle) {
+                return Result.failure(
+                    IllegalStateException("Recipient encryption key unavailable — media not sent to avoid downgrade.")
+                )
+            }
+
+            onProgress(0.35f)
+            val mediaRef = db.collection("conversations").document(conversation.id)
+                .collection("media").document(safeMediaId)
+            val msgRef = db.collection("conversations").document(conversation.id)
+                .collection("messages").document(safeMsgId)
+
+            if (everyPeerHasBundle && manager != null) {
+                publishOwnE2eeDeviceBundle()
+                val encryptedMedia = withContext(Dispatchers.Default) {
+                    ChatMediaCrypto.encrypt(
+                        plaintext = rawBytes,
+                        conversationId = conversation.id,
+                        mediaId = safeMediaId,
+                        senderUid = uid,
+                        mediaKind = mediaKind
+                    )
+                }
+                val b64Cipher = withContext(Dispatchers.Default) {
+                    Base64.encodeToString(encryptedMedia.ciphertext, Base64.NO_WRAP)
+                }
+                onProgress(0.6f)
+                mediaRef.set(
+                    mapOf(
+                        "ownerId" to uid,
+                        "conversationId" to conversation.id,
+                        "memberUids" to conversation.memberUids,
+                        "mediaKind" to mediaKind,
+                        "contentType" to ChatMediaCrypto.ENCRYPTED_CONTENT_TYPE,
+                        "encrypted" to true,
+                        "sizeBytes" to encryptedMedia.ciphertext.size,
+                        "dataBase64" to b64Cipher,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
+                onProgress(0.8f)
+                val envelopeMeta = ChatMediaCrypto.ChatMediaEnvelopeMeta(
+                    caption = cleanCaption,
+                    mediaId = safeMediaId,
+                    mediaKind = mediaKind,
+                    mimeType = mimeType,
+                    contentKeyBase64 = encryptedMedia.contentKeyBase64,
+                    ivBase64 = encryptedMedia.ivBase64,
+                    durationMs = durationMs,
+                    width = width,
+                    height = height
+                )
+                val envelope = manager.encryptForRecipients(
+                    plaintext = envelopeMeta.toJsonString(),
+                    conversationId = conversation.id,
+                    messageId = safeMsgId,
+                    senderUid = uid,
+                    recipientBundles = recipientBundles
+                )
+                val placeholder = if (mediaKind == ChatMediaCrypto.KIND_AUDIO) {
+                    ChatMediaCrypto.ENCRYPTED_AUDIO_PLACEHOLDER
+                } else {
+                    ChatMediaCrypto.ENCRYPTED_IMAGE_PLACEHOLDER
+                }
+                msgRef.set(
+                    mapOf(
+                        "conversationId" to conversation.id,
+                        "senderId" to uid,
+                        "senderName" to safeSender,
+                        "body" to placeholder,
+                        "memberUids" to conversation.memberUids,
+                        "readByUids" to listOf(uid),
+                        "messageType" to mediaKind,
+                        "mediaId" to safeMediaId,
+                        "mediaKind" to mediaKind,
+                        "encrypted" to true,
+                        "encryptionProtocol" to envelope.protocol,
+                        "senderDeviceId" to envelope.senderDeviceId,
+                        "senderSigningKeyFp" to envelope.senderSigningKeyFp,
+                        "cipherEnvelopes" to envelope.cipherEnvelopes,
+                        "signature" to envelope.signatureBase64,
+                        "clientMessageId" to safeMsgId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to placeholder,
+                        "encrypted" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, placeholder, safeMsgId)
+            } else {
+                val b64Plain = withContext(Dispatchers.Default) {
+                    Base64.encodeToString(rawBytes, Base64.NO_WRAP)
+                }
+                onProgress(0.6f)
+                mediaRef.set(
+                    mapOf(
+                        "ownerId" to uid,
+                        "conversationId" to conversation.id,
+                        "memberUids" to conversation.memberUids,
+                        "mediaKind" to mediaKind,
+                        "contentType" to mimeType,
+                        "encrypted" to false,
+                        "sizeBytes" to rawBytes.size,
+                        "dataBase64" to b64Plain,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                onProgress(0.8f)
+                val fallbackPreview = when {
+                    cleanCaption.isNotBlank() -> cleanCaption.take(160)
+                    mediaKind == ChatMediaCrypto.KIND_AUDIO -> "Voice note"
+                    else -> "Photo"
+                }
+                msgRef.set(
+                    mapOf(
+                        "conversationId" to conversation.id,
+                        "senderId" to uid,
+                        "senderName" to safeSender,
+                        "body" to cleanCaption,
+                        "memberUids" to conversation.memberUids,
+                        "readByUids" to listOf(uid),
+                        "messageType" to mediaKind,
+                        "mediaId" to safeMediaId,
+                        "mediaKind" to mediaKind,
+                        "mediaMimeType" to mimeType,
+                        "mediaDurationMs" to durationMs.coerceAtLeast(0L),
+                        "mediaWidth" to width.coerceAtLeast(0),
+                        "mediaHeight" to height.coerceAtLeast(0),
+                        "encrypted" to false,
+                        "clientMessageId" to safeMsgId,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                db.collection("conversations").document(conversation.id).update(
+                    mapOf(
+                        "lastMessagePreview" to fallbackPreview,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                notifyConversationMembers(conversation, uid, safeSender, fallbackPreview, safeMsgId)
+            }
+            onProgress(1f)
+            Result.success(safeMsgId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun loadChatMediaBytes(msg: ChatMessage): ByteArray? {
+        if (msg.conversationId.isBlank() || msg.mediaId.isBlank()) return null
+        return try {
+            val snap = db.collection("conversations").document(msg.conversationId)
+                .collection("media").document(msg.mediaId)
+                .get()
+                .await()
+            if (!snap.exists()) return null
+            val b64 = snap.getString("dataBase64") ?: return null
+            val isEncrypted = snap.getBoolean("encrypted") == true
+            val raw = withContext(Dispatchers.Default) { Base64.decode(b64, Base64.NO_WRAP) }
+            if (isEncrypted) {
+                if (msg.mediaContentKeyB64.isBlank() || msg.mediaIvB64.isBlank()) return null
+                withContext(Dispatchers.Default) {
+                    ChatMediaCrypto.decrypt(
+                        ciphertext = raw,
+                        contentKeyBase64 = msg.mediaContentKeyB64,
+                        ivBase64 = msg.mediaIvB64,
+                        conversationId = msg.conversationId,
+                        mediaId = msg.mediaId,
+                        senderUid = msg.senderId,
+                        mediaKind = msg.mediaKind
+                    )
+                }
+            } else {
+                raw
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Chat media decrypt/load failed: ${e.javaClass.simpleName}")
+            null
+        }
+    }
+
+    suspend fun loadChatMediaBitmap(msg: ChatMessage): Bitmap? {
+        val bytes = loadChatMediaBytes(msg) ?: return null
+        return try {
+            withContext(Dispatchers.Default) {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }
+        } catch (_: OutOfMemoryError) {
+            null
+        }
+    }
+
+    suspend fun loadChatMediaAudioFile(msg: ChatMessage, cacheDir: File): File? {
+        val outDir = File(cacheDir, "momenta_chat_media_tmp").apply { mkdirs() }
+        val safeId = sanitizeFirestoreId(msg.mediaId.ifBlank { msg.id })
+        val outFile = File(outDir, "$safeId.m4a")
+        if (outFile.exists() && outFile.length() > 0L) return outFile
+        val bytes = loadChatMediaBytes(msg) ?: return null
+        return try {
+            withContext(Dispatchers.IO) {
+                outFile.writeBytes(bytes)
+                outFile
+            }
+        } catch (_: Exception) {
+            outFile.delete()
+            null
+        }
+    }
+
     private suspend fun notifyConversationMembers(
         conversation: Conversation,
         senderId: String,
         senderName: String,
-        preview: String
+        preview: String,
+        messageId: String
     ) {
-        val hourBucket = System.currentTimeMillis() / (30L * 60L * 1000L)
+        val safeMsgId = sanitizeFirestoreId(messageId)
         conversation.memberUids.filter { it != senderId }.forEach { recipientId ->
             try {
-                val dedupId = sanitizeFirestoreId("msg_${conversation.id}_${senderId}_${hourBucket}")
+                // Unique doc ID per message so Cloud Functions `onDocumentCreated` fires reliably
+                // while retries of the same clientMessageId stay idempotent.
+                val notifId = sanitizeFirestoreId("msg_${safeMsgId}")
                 db.collection("users").document(recipientId)
-                    .collection("notifications").document(dedupId)
+                    .collection("notifications").document(notifId)
                     .set(
                         mapOf(
                             "userId" to recipientId,
@@ -781,18 +1148,21 @@ class SocialRepository(
                             "body" to preview.take(160),
                             "targetId" to conversation.id.take(128),
                             "groupKey" to "CONV_${conversation.id}".take(128),
-                            "dedupKey" to dedupId.take(128),
+                            "dedupKey" to notifId.take(128),
                             "descendantActivity" to false,
                             "read" to false,
                             "createdAt" to FieldValue.serverTimestamp()
                         )
                     ).await()
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Message notification write failed: ${e.javaClass.simpleName}")
             }
         }
     }
 
     companion object {
+        private const val TAG = "MomentaSocialRepo"
+
         fun resolveConversationTitle(conversation: Conversation, currentUserId: String): String {
             if (conversation.isGroupConversation) return conversation.title.ifBlank { "Group" }
             val otherIdx = conversation.memberUids.indexOfFirst { it != currentUserId }

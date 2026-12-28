@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
-    private var pendingMomentId by mutableStateOf<String?>(null)
+    private var pendingDeepLinkTarget by mutableStateOf<com.example.core.common.MomentaDeepLinkTarget?>(null)
     private lateinit var container: MomentaContainer
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -120,8 +120,8 @@ class MainActivity : ComponentActivity() {
                                 language = activeLanguage,
                                 languageMode = languageMode,
                                 themeMode = themeMode,
-                                pendingDeepLinkMomentId = pendingMomentId,
-                                onDeepLinkConsumed = { pendingMomentId = null },
+                                pendingDeepLinkTarget = pendingDeepLinkTarget,
+                                onDeepLinkConsumed = { pendingDeepLinkTarget = null },
                                 onLanguageModeChange = { mode ->
                                     scope.launch { container.preferences.setLanguageMode(mode) }
                                 },
@@ -162,15 +162,30 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun extractDeepLink(intent: Intent?) {
-        val data = intent?.data ?: return
-        val extracted = com.example.core.common.extractMomentIdFromDeepLinkUri(
-            scheme = data.scheme,
-            host = data.host,
-            pathSegments = data.pathSegments,
-            expectedHost = BuildConfig.APP_LINKS_HOST
-        )
-        if (extracted != null) {
-            pendingMomentId = extracted
+        if (intent == null) return
+        val data = intent.data
+        if (data != null) {
+            val extracted = com.example.core.common.extractDeepLinkTarget(
+                scheme = data.scheme,
+                host = data.host,
+                pathSegments = data.pathSegments,
+                expectedHost = BuildConfig.APP_LINKS_HOST
+            )
+            if (extracted != null) {
+                pendingDeepLinkTarget = extracted
+                return
+            }
+        }
+        // Fallback for killed/background system-tray FCM notification taps where Android delivers data extras
+        val safeRegex = Regex("^[a-zA-Z0-9_\\-]{1,128}$")
+        val convExtra = intent.getStringExtra("conversationId")?.trim()?.takeIf { safeRegex.matches(it) }
+        if (convExtra != null) {
+            pendingDeepLinkTarget = com.example.core.common.MomentaDeepLinkTarget.ConversationTarget(convExtra)
+            return
+        }
+        val momentExtra = intent.getStringExtra("momentId")?.trim()?.takeIf { safeRegex.matches(it) }
+        if (momentExtra != null) {
+            pendingDeepLinkTarget = com.example.core.common.MomentaDeepLinkTarget.MomentTarget(momentExtra)
         }
     }
 }

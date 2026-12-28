@@ -271,6 +271,17 @@ data class BlockRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+@Keep
+@IgnoreExtraProperties
+data class FollowEdge(
+    @DocumentId val id: String = "",
+    val followerId: String = "",
+    val targetId: String = "",
+    val followerName: String = "",
+    val targetName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
 enum class MessageDeliveryStatus {
     SENDING,
     SENT,
@@ -317,13 +328,26 @@ data class ChatMessage(
     val senderSigningKeyFp: String = "",
     val cipherEnvelopes: Map<String, String> = emptyMap(),
     val signature: String = "",
+    val mediaId: String = "",
+    val mediaKind: String = "",
+    val mediaMimeType: String = "",
+    val mediaDurationMs: Long = 0L,
+    val mediaWidth: Int = 0,
+    val mediaHeight: Int = 0,
     val clientMessageId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,
     @get:com.google.firebase.firestore.Exclude val keyChangedWarning: Boolean = false,
-    @get:com.google.firebase.firestore.Exclude val decryptError: Boolean = false
+    @get:com.google.firebase.firestore.Exclude val decryptError: Boolean = false,
+    @get:com.google.firebase.firestore.Exclude val mediaContentKeyB64: String = "",
+    @get:com.google.firebase.firestore.Exclude val mediaIvB64: String = "",
+    @get:com.google.firebase.firestore.Exclude val localMediaUri: String = "",
+    @get:com.google.firebase.firestore.Exclude val uploadProgress: Float = 0f
 ) {
     val hasSharedMoment: Boolean get() = sharedMomentId.isNotBlank()
+    val hasMediaAttachment: Boolean get() = mediaId.isNotBlank() || localMediaUri.isNotBlank()
+    val isImageMessage: Boolean get() = mediaKind == "IMAGE" || messageType == "IMAGE"
+    val isAudioMessage: Boolean get() = mediaKind == "AUDIO" || messageType == "AUDIO"
 }
 
 @Keep

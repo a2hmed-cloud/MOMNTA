@@ -1,5 +1,11 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,6 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -31,7 +38,9 @@ import androidx.compose.material.icons.outlined.Done
 import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VerifiedUser
@@ -52,26 +61,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.core.common.formatRelativeMomentTime
 import com.example.core.designsystem.EditorialChip
 import com.example.core.designsystem.EditorialEmptyState
 import com.example.core.designsystem.EditorialErrorBanner
+import com.example.core.designsystem.MomentImageViewerData
+import com.example.core.designsystem.MomentImageViewerDialog
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.momentTypeIcon
+import com.example.core.media.ChatAudioPlayer
+import com.example.core.media.ChatAudioRecorder
+import com.example.core.media.RecordedAudioDraft
 import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
 import com.example.domain.model.ChatMessage
@@ -80,6 +102,9 @@ import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun ConversationScreen(
@@ -101,17 +126,109 @@ fun ConversationScreen(
     onLoadPeerVerification: (String, (PeerVerificationInfo?) -> Unit) -> Unit = { _, cb -> cb(null) },
     onMarkPeerVerified: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onReportUser: (String, String) -> Unit = { _, _ -> },
-    onBlockUser: (String) -> Unit = {}
+    onBlockUser: (String) -> Unit = {},
+    onUnblockUser: (String) -> Unit = {},
+    isPeerBlocked: Boolean = false,
+    onSendImageMessage: (String, String) -> Unit = { _, _ -> },
+    onSendVoiceMessage: (String, Long, String) -> Unit = { _, _, _ -> },
+    onLoadChatImageBitmap: suspend (ChatMessage) -> Bitmap? = { null },
+    onLoadChatAudioFile: suspend (ChatMessage, File) -> File? = { _, _ -> null }
 ) {
     val palette = MomentaColors.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var draft by remember { mutableStateOf("") }
+    var pendingImageUri by remember { mutableStateOf<String?>(null) }
+    var pendingAudioDraft by remember { mutableStateOf<RecordedAudioDraft?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    var mediaHint by remember { mutableStateOf<String?>(null) }
+    var viewerData by remember { mutableStateOf<MomentImageViewerData?>(null) }
     var showSharePicker by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("") }
     var showSafetyDialog by remember { mutableStateOf(false) }
     var verificationInfo by remember { mutableStateOf<PeerVerificationInfo?>(null) }
+    var hasInitialScrollDone by remember(conversation?.id) { mutableStateOf(false) }
+    var lastSeenMessageCount by remember(conversation?.id) { mutableIntStateOf(0) }
+    var forceScrollToLatest by remember { mutableStateOf(false) }
+
     val listState = rememberLazyListState()
+    val audioRecorder = remember(context) { ChatAudioRecorder(context) }
+    val audioPlayer = remember { ChatAudioPlayer() }
+    val playbackState by audioPlayer.state.collectAsStateWithLifecycle()
+
+    DisposableEffect(Unit) {
+        onDispose {
+            audioRecorder.cancel()
+            audioPlayer.stop()
+        }
+    }
+
+    LaunchedEffect(playbackState.isPlaying) {
+        while (playbackState.isPlaying) {
+            audioPlayer.pollPosition()
+            delay(200L)
+        }
+    }
+
+    LaunchedEffect(isRecording) {
+        if (isRecording) {
+            recordingElapsedMs = 0L
+            val startedAt = System.currentTimeMillis()
+            while (isRecording) {
+                val elapsed = System.currentTimeMillis() - startedAt
+                recordingElapsedMs = elapsed
+                if (elapsed >= ChatAudioRecorder.MAX_DURATION_MS) {
+                    val draftAudio = audioRecorder.stop()
+                    isRecording = false
+                    pendingAudioDraft = draftAudio
+                    break
+                }
+                delay(200L)
+            }
+        }
+    }
+
+    val startRecordingAction: () -> Unit = {
+        mediaHint = null
+        audioPlayer.stop()
+        pendingImageUri = null
+        pendingAudioDraft?.file?.delete()
+        pendingAudioDraft = null
+        val result = audioRecorder.start()
+        if (result.isSuccess) {
+            isRecording = true
+        } else {
+            mediaHint = if (isArabic) "تعذّر تشغيل الميكروفون." else "Could not start microphone recording."
+        }
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startRecordingAction()
+        } else {
+            mediaHint = if (isArabic) {
+                "إذن الميكروفون مطلوب لتسجيل رسالة صوتية."
+            } else {
+                "Microphone permission is required to record a voice note."
+            }
+        }
+    }
+
+    val imagePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            mediaHint = null
+            pendingAudioDraft?.file?.delete()
+            pendingAudioDraft = null
+            pendingImageUri = uri.toString()
+        }
+    }
 
     val resolvedTitle = remember(conversation, currentUserId) {
         if (conversation == null) {
@@ -129,6 +246,14 @@ fun ConversationScreen(
     val hasKeyChangedWarning = remember(messages) {
         messages.any { it.keyChangedWarning }
     }
+    val isNearBottom by remember {
+        derivedStateOf {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount == 0 || lastVisible >= (info.totalItemsCount - 2)
+        }
+    }
+    val hasNewWhileScrolledUp = !isNearBottom && messages.size > lastSeenMessageCount
 
     LaunchedEffect(otherPeerId, isEncryptedChat) {
         if (!otherPeerId.isNullOrBlank()) {
@@ -143,10 +268,25 @@ fun ConversationScreen(
         }
     }
 
-    // Auto-scroll to newest message
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    // Smart auto-scroll: preserve scroll position when reading older messages
+    LaunchedEffect(conversation?.id, messages.size, forceScrollToLatest) {
+        if (messages.isEmpty()) return@LaunchedEffect
+        val latestIsMine = messages.last().senderId == currentUserId
+        val shouldScroll = !hasInitialScrollDone || forceScrollToLatest || isNearBottom || latestIsMine
+        if (shouldScroll) {
+            if (!hasInitialScrollDone) {
+                listState.scrollToItem(messages.lastIndex)
+                hasInitialScrollDone = true
+            } else {
+                listState.animateScrollToItem(messages.lastIndex)
+            }
+            lastSeenMessageCount = messages.size
+            forceScrollToLatest = false
+        }
+    }
+    LaunchedEffect(isNearBottom, messages.size) {
+        if (isNearBottom) {
+            lastSeenMessageCount = messages.size
         }
     }
 
@@ -292,11 +432,20 @@ fun ConversationScreen(
                                 }
                             )
                             DropdownMenuItem(
-                                text = { Text(if (isArabic) "حظر المستخدم" else "Block user", color = palette.primaryText) },
-                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = palette.secondaryText) },
+                                text = {
+                                    Text(
+                                        text = if (isPeerBlocked) {
+                                            stringResource(R.string.action_unblock_user)
+                                        } else {
+                                            stringResource(R.string.action_block_user)
+                                        },
+                                        color = palette.primaryText
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Outlined.Block, contentDescription = null, tint = if (isPeerBlocked) palette.success else palette.secondaryText) },
                                 onClick = {
                                     showMenu = false
-                                    onBlockUser(otherPeerId)
+                                    if (isPeerBlocked) onUnblockUser(otherPeerId) else onBlockUser(otherPeerId)
                                 }
                             )
                         }
@@ -360,11 +509,12 @@ fun ConversationScreen(
                     }
                 }
                 else -> {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.weight(1f).fillMaxWidth()
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         items(messages, key = { it.clientMessageId.ifBlank { it.id } }) { msg ->
                             val isMine = msg.senderId == currentUserId
@@ -418,6 +568,33 @@ fun ConversationScreen(
                                                 message = msg,
                                                 isArabic = isArabic,
                                                 onOpen = { onOpenMoment(msg.sharedMomentId) }
+                                            )
+                                        }
+                                        if (msg.isImageMessage && !msg.decryptError && msg.hasMediaAttachment) {
+                                            ChatImageBubble(
+                                                message = msg,
+                                                isArabic = isArabic,
+                                                isSending = isSending,
+                                                onLoadImageBitmap = onLoadChatImageBitmap,
+                                                onOpenFullscreen = { bmp ->
+                                                    viewerData = MomentImageViewerData(
+                                                        imageKey = msg.mediaId.ifBlank { msg.localMediaUri },
+                                                        title = msg.senderName.ifBlank { resolvedTitle },
+                                                        subtitle = msg.body,
+                                                        badge = if (msg.encrypted) "E2EE" else "",
+                                                        bitmapOverride = bmp
+                                                    )
+                                                }
+                                            )
+                                        }
+                                        if (msg.isAudioMessage && !msg.decryptError && msg.hasMediaAttachment) {
+                                            ChatAudioBubble(
+                                                message = msg,
+                                                isArabic = isArabic,
+                                                isSending = isSending,
+                                                playbackState = playbackState,
+                                                onLoadAudioFile = onLoadChatAudioFile,
+                                                onTogglePlay = { k, path -> audioPlayer.togglePlay(k, path) }
                                             )
                                         }
                                         when {
@@ -493,62 +670,233 @@ fun ConversationScreen(
                             }
                         }
                     }
+                    if (!isNearBottom && messages.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = palette.elevatedSurface,
+                            border = BorderStroke(1.dp, if (hasNewWhileScrolledUp) palette.mutedPurple else palette.border),
+                            shadowElevation = 4.dp,
+                            onClick = {
+                                scope.launch {
+                                    forceScrollToLatest = true
+                                    listState.animateScrollToItem(messages.lastIndex)
+                                }
+                            },
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(12.dp)
+                                .testTag("chat_jump_latest_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ArrowDownward,
+                                    contentDescription = if (isArabic) "أحدث الرسائل" else "Jump to latest",
+                                    tint = palette.primaryText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                if (hasNewWhileScrolledUp) {
+                                    Text(
+                                        text = if (isArabic) "جديد" else "New",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = palette.mutedPurple
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    }
                 }
             }
 
+            if (mediaHint != null) {
+                Text(
+                    text = mediaHint.orEmpty(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = palette.warning,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
+
             HorizontalDivider(color = palette.border)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-            ) {
-                IconButton(
-                    onClick = { showSharePicker = true },
-                    modifier = Modifier.testTag("attach_moment_btn")
+            if (isPeerBlocked && otherPeerId != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.elevatedSurface)
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .testTag("conversation_blocked_banner")
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = if (isArabic) "مشاركة لحظة" else "Share Moment",
-                        tint = palette.neutralAccent
+                    Text(
+                        text = stringResource(R.string.chat_blocked_banner),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.secondaryText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = { onUnblockUser(otherPeerId) }) {
+                        Text(stringResource(R.string.action_unblock_user), color = palette.mutedPurple)
+                    }
+                }
+            } else {
+                if (pendingImageUri != null || pendingAudioDraft != null) {
+                    ComposerAttachmentPreviewBar(
+                        isArabic = isArabic,
+                        pendingImageUri = pendingImageUri,
+                        pendingAudioDraft = pendingAudioDraft,
+                        playbackState = playbackState,
+                        onTogglePreviewAudio = { k, path -> audioPlayer.togglePlay(k, path) },
+                        onClearAttachment = {
+                            audioPlayer.stop()
+                            pendingImageUri = null
+                            pendingAudioDraft?.file?.delete()
+                            pendingAudioDraft = null
+                        }
                     )
                 }
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it.take(2000) },
-                    placeholder = { Text(if (isArabic) "اكتب رسالة…" else "Write a message…", color = palette.secondaryText) },
-                    maxLines = 4,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = palette.neutralAccent,
-                        unfocusedBorderColor = palette.border,
-                        focusedTextColor = palette.primaryText,
-                        unfocusedTextColor = palette.primaryText,
-                        focusedContainerColor = palette.elevatedSurface,
-                        unfocusedContainerColor = palette.elevatedSurface
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("message_input")
-                )
-                Spacer(Modifier.width(6.dp))
-                IconButton(
-                    onClick = {
-                        if (draft.trim().isNotEmpty()) {
-                            onSendMessage(draft.trim())
-                            draft = ""
+
+                if (isRecording) {
+                    VoiceRecordingBar(
+                        isArabic = isArabic,
+                        elapsedMs = recordingElapsedMs,
+                        onCancel = {
+                            audioRecorder.cancel()
+                            isRecording = false
+                        },
+                        onStop = {
+                            val recorded = audioRecorder.stop()
+                            isRecording = false
+                            if (recorded != null) {
+                                pendingAudioDraft = recorded
+                            } else {
+                                mediaHint = if (isArabic) "التسجيل قصير جداً." else "Recording was too short."
+                            }
                         }
-                    },
-                    modifier = Modifier.testTag("send_message_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Send,
-                        contentDescription = "Send",
-                        tint = if (draft.trim().isNotEmpty()) palette.primaryText else palette.secondaryText
                     )
+                } else {
+                    val hasSendableContent = draft.trim().isNotEmpty() || pendingImageUri != null || pendingAudioDraft != null
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
+                    ) {
+                        IconButton(
+                            onClick = { showSharePicker = true },
+                            modifier = Modifier.testTag("attach_moment_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AttachFile,
+                                contentDescription = if (isArabic) "مشاركة لحظة" else "Share Moment",
+                                tint = palette.neutralAccent
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                try {
+                                    imagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                } catch (_: Exception) {
+                                    mediaHint = if (isArabic) "تعذّر فتح معرض الصور." else "Could not open photo picker."
+                                }
+                            },
+                            modifier = Modifier.testTag("attach_image_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = stringResource(R.string.chat_attach_image),
+                                tint = palette.neutralAccent
+                            )
+                        }
+                        OutlinedTextField(
+                            value = draft,
+                            onValueChange = { draft = it.take(2000) },
+                            placeholder = { Text(if (isArabic) "اكتب رسالة…" else "Write a message…", color = palette.secondaryText) },
+                            maxLines = 4,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.neutralAccent,
+                                unfocusedBorderColor = palette.border,
+                                focusedTextColor = palette.primaryText,
+                                unfocusedTextColor = palette.primaryText,
+                                focusedContainerColor = palette.elevatedSurface,
+                                unfocusedContainerColor = palette.elevatedSurface
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("message_input")
+                        )
+                        IconButton(
+                            onClick = {
+                                val hasPerm = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasPerm) {
+                                    startRecordingAction()
+                                } else {
+                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            modifier = Modifier.testTag("record_voice_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Mic,
+                                contentDescription = stringResource(R.string.chat_record_voice),
+                                tint = palette.neutralAccent
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val caption = draft.trim()
+                                val img = pendingImageUri
+                                val aud = pendingAudioDraft
+                                when {
+                                    img != null -> {
+                                        onSendImageMessage(img, caption)
+                                        pendingImageUri = null
+                                        draft = ""
+                                    }
+                                    aud != null -> {
+                                        audioPlayer.stop()
+                                        onSendVoiceMessage(aud.file.absolutePath, aud.durationMs, caption)
+                                        pendingAudioDraft = null
+                                        draft = ""
+                                    }
+                                    caption.isNotEmpty() -> {
+                                        onSendMessage(caption)
+                                        draft = ""
+                                    }
+                                }
+                            },
+                            modifier = Modifier.testTag("send_message_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                contentDescription = "Send",
+                                tint = if (hasSendableContent) palette.primaryText else palette.secondaryText
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
+
+    val activeViewer = viewerData
+    if (activeViewer != null) {
+        MomentImageViewerDialog(
+            data = activeViewer,
+            isArabic = isArabic,
+            onDismiss = { viewerData = null }
+        )
     }
 
     if (showSafetyDialog && otherPeerId != null) {

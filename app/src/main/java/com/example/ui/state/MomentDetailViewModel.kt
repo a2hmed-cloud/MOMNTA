@@ -287,6 +287,27 @@ class MomentDetailViewModel(
         }
     }
 
+    fun deleteMoment(onDeleted: () -> Unit, onFinished: () -> Unit = {}) {
+        val moment = (momentState.value as? UiState.Success)?.data ?: run {
+            onFinished()
+            return
+        }
+        viewModelScope.launch {
+            try {
+                container.momentRepository.deleteMoment(moment)
+                    .onSuccess {
+                        _feedback.value = if (moment.isRemix) "Ripple deleted" else "Moment deleted"
+                        onDeleted()
+                    }
+                    .onFailure {
+                        _feedback.value = it.localizedMessage ?: "Could not delete Moment."
+                    }
+            } finally {
+                onFinished()
+            }
+        }
+    }
+
     fun initiateClosing() {
         val moment = (momentState.value as? UiState.Success)?.data ?: return
         val distinctContributors = contributions.value.map { it.authorId to it.authorName }.distinctBy { it.first }

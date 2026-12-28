@@ -854,8 +854,130 @@ test("E2EE device bundles allow public keys only, reject private keys, enforce c
       createdAt: ts,
     })
   );
+
+  // Encrypted image & voice messages + /conversations/{id}/media subcollection
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("dm_e2ee").collection("media").doc("med_img_1").set({
+      ownerId: ALICE,
+      conversationId: "dm_e2ee",
+      memberUids: [ALICE, BOB].sort(),
+      mediaKind: "IMAGE",
+      contentType: "application/octet-stream",
+      encrypted: true,
+      sizeBytes: 12000,
+      dataBase64: "AAAA",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("dm_e2ee").collection("media").doc("med_img_1").get()
+  );
+  await assertFails(
+    testEnv.authenticatedContext(CHARLIE).firestore()
+      .collection("conversations").doc("dm_e2ee").collection("media").doc("med_img_1").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("dm_e2ee").collection("messages").doc("msg_enc_img_1").set({
+      conversationId: "dm_e2ee",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "[Encrypted image]",
+      memberUids: [ALICE, BOB].sort(),
+      readByUids: [ALICE],
+      messageType: "IMAGE",
+      mediaId: "med_img_1",
+      mediaKind: "IMAGE",
+      encrypted: true,
+      encryptionProtocol: "TINK_HPKE_V1",
+      senderDeviceId: "dev_alice_1",
+      senderSigningKeyFp: validFp,
+      cipherEnvelopes: { dev_alice_1: validPub, dev_bob_1: validPub },
+      signature: validSig,
+      clientMessageId: "msg_enc_img_1",
+      createdAt: ts,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("dm_e2ee").collection("messages").doc("msg_enc_audio_1").set({
+      conversationId: "dm_e2ee",
+      senderId: ALICE,
+      senderName: "Alice",
+      body: "[Encrypted voice note]",
+      memberUids: [ALICE, BOB].sort(),
+      readByUids: [ALICE],
+      messageType: "AUDIO",
+      mediaId: "med_aud_1",
+      mediaKind: "AUDIO",
+      encrypted: true,
+      encryptionProtocol: "TINK_HPKE_V1",
+      senderDeviceId: "dev_alice_1",
+      senderSigningKeyFp: validFp,
+      cipherEnvelopes: { dev_alice_1: validPub, dev_bob_1: validPub },
+      signature: validSig,
+      clientMessageId: "msg_enc_audio_1",
+      createdAt: ts,
+    })
+  );
 });
 
+test("Follows respect blocking and Moment remixCount safely decrements on Ripple deletion", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB).firestore();
+  const ts = pastDate(5000);
 
+  // Follow create & unfollow delete
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).set({
+      followerId: ALICE,
+      targetId: BOB,
+      followerName: "Alice",
+      targetName: "Bob",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("follows").doc(`${ALICE}_${BOB}`).delete()
+  );
+  await assertSucceeds(
+    aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).delete()
+  );
 
+  // Blocking prevents follow
+  await assertSucceeds(
+    bobDb.collection("blocks").doc(`${BOB}_${ALICE}`).set({
+      blockerId: BOB,
+      blockedId: ALICE,
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).set({
+      followerId: ALICE,
+      targetId: BOB,
+      createdAt: ts,
+    })
+  );
 
+  // Origin Moment remixCount increment and safe decrement
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_origin_del").set(validMomentPayload(ALICE))
+  );
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_origin_del").update({
+      remixCount: 1,
+      updatedAt: pastDate(2000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m_origin_del").update({
+      remixCount: 0,
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("moments").doc("m_origin_del").update({
+      remixCount: -1,
+      updatedAt: pastDate(500),
+    })
+  );
+});

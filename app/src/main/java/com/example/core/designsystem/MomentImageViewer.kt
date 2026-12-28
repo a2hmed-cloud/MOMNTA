@@ -61,7 +61,8 @@ data class MomentImageViewerData(
     val title: String,
     val subtitle: String = "",
     val badge: String = "",
-    val openMomentId: String? = null
+    val openMomentId: String? = null,
+    val bitmapOverride: android.graphics.Bitmap? = null
 )
 
 private sealed interface ViewerLoadState {
@@ -146,7 +147,15 @@ fun MomentImageViewerDialog(
                         translationY = offset.y
                     )
 
-                if (data.imageKey.startsWith(FS_MEDIA_SCHEME)) {
+                val overrideBmp = data.bitmapOverride
+                if (overrideBmp != null && !overrideBmp.isRecycled) {
+                    Image(
+                        bitmap = overrideBmp.asImageBitmap(),
+                        contentDescription = data.title,
+                        contentScale = ContentScale.Fit,
+                        modifier = imageMod
+                    )
+                } else if (data.imageKey.startsWith(FS_MEDIA_SCHEME)) {
                     val loader = LocalFirestoreMediaLoader.current
                     val loadState by produceState<ViewerLoadState>(
                         initialValue = ViewerLoadState.Loading,

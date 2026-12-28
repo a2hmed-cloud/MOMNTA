@@ -108,24 +108,31 @@ export interface NotificationPayloadInput {
 export function buildSafeNotificationPayload(input: NotificationPayloadInput): {
   kind: string;
   momentId: string;
+  conversationId: string;
+  channelId: "momenta_messages" | "momenta_living_moments";
   isPrivate: "true" | "false";
   title: string;
   body: string;
 } {
   const kind = typeof input.kind === "string" ? input.kind : "";
   const targetId = typeof input.targetId === "string" ? input.targetId : "";
-  const isPrivate = kind !== "CONNECTION_REQUEST" && !input.isPublicTarget;
+  const isMessage = kind === "MESSAGE";
+  const isPrivate = isMessage || (kind !== "CONNECTION_REQUEST" && !input.isPublicTarget);
 
   return {
     kind,
-    momentId: targetId,
+    momentId: isMessage ? "" : targetId,
+    conversationId: isMessage ? targetId : "",
+    channelId: isMessage ? "momenta_messages" : "momenta_living_moments",
     isPrivate: isPrivate ? "true" : "false",
     title: isPrivate
       ? "MOMENTA"
       : String(input.title ?? "MOMENTA").slice(0, 80),
-    body: isPrivate
-      ? "You have a new update inside a private Moment."
-      : String(input.body ?? "").slice(0, 160),
+    body: isMessage
+      ? "You have a new message in MOMENTA."
+      : isPrivate
+        ? "You have a new update inside a private Moment."
+        : String(input.body ?? "").slice(0, 160),
   };
 }
 

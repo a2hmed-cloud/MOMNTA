@@ -448,23 +448,45 @@ export const onNotificationCreated = onDocumentCreated(
       targetId,
       isPublicTarget,
     });
+    const groupKey = typeof notif.groupKey === "string" ? notif.groupKey.slice(0, 128) : "";
     const payload = {
       ...basePayload,
-      groupKey: typeof notif.groupKey === "string" ? notif.groupKey.slice(0, 128) : "",
+      groupKey,
     };
 
     const response = await getMessaging().sendEachForMulticast({
       tokens,
       data: payload,
       android: {
-        priority: "normal",
+        priority: "high",
+        notification: {
+          channelId: basePayload.channelId,
+          title: basePayload.title,
+          body: basePayload.body,
+          icon: "ic_stat_momenta",
+          visibility: "private",
+          tag: basePayload.conversationId
+            ? `conv_${basePayload.conversationId}`
+            : groupKey || undefined,
+        },
       },
+    });
+
+    console.info("FCM dispatch completed", {
+      kind: basePayload.kind,
+      channelId: basePayload.channelId,
+      tokenCount: tokens.length,
+      successCount: response.successCount,
+      failureCount: response.failureCount,
     });
 
     // Clean up invalid registration tokens
     const deletePromises: Promise<unknown>[] = [];
     response.responses.forEach((res, idx) => {
       const code = res.error?.code;
+      if (code) {
+        console.warn("FCM token send failed", { code });
+      }
       if (
         code === "messaging/invalid-registration-token" ||
         code === "messaging/registration-token-not-registered"

@@ -43,7 +43,10 @@
    - Decrypts this device's HPKE ciphertext with matching AAD.
    - If the sender's identity key changed since the last pinned message, surfaces `KeyChanged` warning banner.
    - If decryption fails or this device lacks an envelope, shows `e2ee_decrypt_error` safely without crashing or leaking raw ciphertext.
-3. **Moderation / Reporting:** Reporting a user or conversation **never** attaches decrypted message plaintext automatically.
+4. **Encrypted Chat Media (`IMAGE` / `AUDIO`):**
+   - Media bytes (compressed JPEG images and 32 kbps AAC voice notes, `<= 360 KB` plaintext) are encrypted on-device with a fresh random **256-bit AES key** and **96-bit GCM IV** via `ChatMediaCrypto` (`AES/GCM/NoPadding`) with AAD `"momenta_media|v1|<conversationId>|<mediaId>|<senderUid>|<mediaKind>"`.
+   - Ciphertext bytes (`application/octet-stream`) are stored in `/conversations/{conversationId}/media/{mediaId}` (size-capped `<= 500 KB`, member-gated, no listing).
+   - The AES content key, IV, mime type, duration/dimensions, and optional caption are serialized into `ChatMediaEnvelopeMeta` JSON and wrapped INSIDE the existing `TINK_HPKE_V1` `cipherEnvelopes` + Ed25519 `signature`. Parent messages carry only `[Encrypted image]` or `[Encrypted voice note]` placeholders so Firestore and FCM never receive media keys or captions.
 
 ## 5. Threat Model & Honest Limitations
 
@@ -52,3 +55,5 @@
   - `TINK_HPKE_V1` uses ephemeral per-message X25519 encapsulation with static recipient device keys. It does **not** implement Signal's stateful **Double Ratchet** (per-message symmetric key ratcheting with post-compromise healing if a device's Keystore-wrapped private key is later extracted).
   - Messages sent before a new device publishes its public bundle cannot be decrypted on that new device (`MissingSession`) because the server has no plaintext copy.
   - Shared Moment cards (`MOMENT_SHARE`) share public/non-private Moment metadata references while encrypting any accompanying note text; `PRIVATE` Moments cannot be shared in chat.
+  - Chat media attachments use Spark-free Firestore media subcollection documents capped at `360 KB` plaintext (`500 KB` ciphertext) rather than multi-megabyte Cloud Storage blobs until Blaze Storage is provisioned.
+

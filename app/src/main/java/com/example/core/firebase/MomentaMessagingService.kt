@@ -40,6 +40,7 @@ class MomentaMessagingService : FirebaseMessagingService() {
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
+        Log.d(TAG, "FCM token refreshed")
         serviceScope.launch {
             FcmTokenManager.persistToken(applicationContext, token)
         }
@@ -47,14 +48,20 @@ class MomentaMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        FcmTokenManager.ensureNotificationChannel(applicationContext)
+        FcmTokenManager.ensureNotificationChannels(applicationContext)
 
         val data = message.data
         val isPrivate = data["isPrivate"] == "true"
         val kind = data["kind"].orEmpty()
         val targetMomentId = data["momentId"].orEmpty()
+        val targetConversationId = data["conversationId"].orEmpty()
+        val channelId = data["channelId"]?.takeIf {
+            it == FcmTokenManager.CHANNEL_MESSAGES || it == FcmTokenManager.CHANNEL_ID
+        } ?: if (kind == "MESSAGE") FcmTokenManager.CHANNEL_MESSAGES else FcmTokenManager.CHANNEL_ID
 
-        // Privacy-safe preview: avoid leaking private Moment details via notification banner.
+        Log.d(TAG, "FCM received kind=$kind channel=$channelId hasConv=${targetConversationId.isNotBlank()}")
+
+        // Privacy-safe preview: avoid leaking private Moment or E2EE chat contents on lock-screen banners.
         val title = if (isPrivate) {
             getString(R.string.app_name)
         } else {
@@ -63,24 +70,42 @@ class MomentaMessagingService : FirebaseMessagingService() {
                 ?: getString(R.string.app_name)
         }
         val body = when {
-            isPrivate -> "You have a new update inside a private Moment."
+            kind == "MESSAGE" -> if (data["senderLabel"]?.isNotBlank() == true) {
+                "${data["senderLabel"]?.take(40)}: New message"
+            } else {
+                "You have a new message in MOMENTA."
+            }
+            isPrivate -> getString(R.string.notif_redacted_body)
             kind == "ARCHIVE_CONSENT" -> "Your archive consent decision is requested."
             else -> data["body"]?.take(160)
                 ?: message.notification?.body?.take(160)
                 ?: "Open MOMENTA to see what changed."
         }
 
-        val intent = if (targetMomentId.isNotBlank()) {
-            Intent(Intent.ACTION_VIEW, Uri.parse("momenta://moment/$targetMomentId"), this, MainActivity::class.java)
+        val deepLinkUri = when {
+            kind == "MESSAGE" && targetConversationId.isNotBlank() ->
+                Uri.parse("momenta://conversation/$targetConversationId")
+            targetConversationId.isNotBlank() ->
+                Uri.parse("momenta://conversation/$targetConversationId")
+            targetMomentId.isNotBlank() ->
+                Uri.parse("momenta://moment/$targetMomentId")
+            else -> null
+        }
+
+        val intent = if (deepLinkUri != null) {
+            Intent(Intent.ACTION_VIEW, deepLinkUri, this, MainActivity::class.java)
         } else {
             Intent(this, MainActivity::class.java)
         }.apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (targetConversationId.isNotBlank()) putExtra("conversationId", targetConversationId)
+            if (targetMomentId.isNotBlank()) putExtra("momentId", targetMomentId)
         }
 
+        val requestCode = (targetConversationId.ifBlank { targetMomentId }.ifBlank { kind }).hashCode()
         val pendingIntent = PendingIntent.getActivity(
             this,
-            targetMomentId.hashCode(),
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -88,50 +113,80 @@ class MomentaMessagingService : FirebaseMessagingService() {
         val canNotify = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) ==
             PackageManager.PERMISSION_GRANTED
-        if (!canNotify) return
+        if (!canNotify) {
+            Log.w(TAG, "POST_NOTIFICATIONS not granted; skipping foreground/data notification display")
+            return
+        }
 
         val groupKey = data["groupKey"]?.takeIf { it.isNotBlank() } ?: "momenta_${kind.ifBlank { "general" }}"
-        val notification = NotificationCompat.Builder(this, FcmTokenManager.CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+        val priority = if (kind == "MESSAGE" || kind == "ARCHIVE_CONSENT") {
+            NotificationCompat.PRIORITY_HIGH
+        } else {
+            NotificationCompat.PRIORITY_DEFAULT
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(R.drawable.ic_stat_momenta)
             .setContentTitle(title)
             .setContentText(body)
             .setGroup(groupKey)
-            .setPriority(if (kind == "ARCHIVE_CONSENT" || kind == "MESSAGE") NotificationCompat.PRIORITY_DEFAULT else NotificationCompat.PRIORITY_LOW)
+            .setPriority(priority)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(kind != "MESSAGE")
             .setContentIntent(pendingIntent)
             .build()
 
-        val notifId = groupKey.hashCode()
+        val notifId = if (kind == "MESSAGE" && targetConversationId.isNotBlank()) {
+            ("conv_$targetConversationId").hashCode()
+        } else {
+            groupKey.hashCode()
+        }
         NotificationManagerCompat.from(this).notify(notifId, notification)
+    }
+
+    companion object {
+        private const val TAG = "MomentaFCMService"
     }
 }
 
 object FcmTokenManager {
     const val CHANNEL_ID = "momenta_living_moments"
+    const val CHANNEL_MESSAGES = "momenta_messages"
     private const val TAG = "MomentaFCM"
 
-    fun ensureNotificationChannel(context: Context) {
+    fun ensureNotificationChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
-                val channel = NotificationChannel(
+                val momentsChannel = NotificationChannel(
                     CHANNEL_ID,
-                    "Living Moments",
+                    context.getString(R.string.notif_channel_moments_name),
                     NotificationManager.IMPORTANCE_DEFAULT
                 ).apply {
                     description = "Archive consent requests, connection updates, and Moment activity."
                 }
-                manager.createNotificationChannel(channel)
+                manager.createNotificationChannel(momentsChannel)
+            }
+            if (manager.getNotificationChannel(CHANNEL_MESSAGES) == null) {
+                val messagesChannel = NotificationChannel(
+                    CHANNEL_MESSAGES,
+                    context.getString(R.string.notif_channel_messages_name),
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Private encrypted conversation alerts."
+                    enableVibration(true)
+                }
+                manager.createNotificationChannel(messagesChannel)
             }
         }
     }
 
+    fun ensureNotificationChannel(context: Context) = ensureNotificationChannels(context)
+
     suspend fun syncCurrentToken(context: Context) {
         val uid = Firebase.auth.currentUser?.uid ?: return
         try {
-            ensureNotificationChannel(context)
+            ensureNotificationChannels(context)
             val token = FirebaseMessaging.getInstance().token.await()
             if (token.isNotBlank()) {
                 persistToken(context, token, uid)
@@ -157,6 +212,7 @@ object FcmTokenManager {
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
+            Log.d(TAG, "FCM token synced for doc=${docId.take(8)}")
         } catch (e: Exception) {
             Log.w(TAG, "Could not persist FCM token: ${e.message}")
         }

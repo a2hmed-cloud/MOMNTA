@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Flag
@@ -127,7 +128,12 @@ fun MomentDetailScreen(
     onRespondConsent: (ArchiveConsentState) -> Unit,
     onFinalizeArchive: () -> Unit,
     onGenerateArchiveSummary: () -> Unit,
-    onReport: (String, String) -> Unit
+    onReport: (String, String) -> Unit,
+    isAuthorBlocked: Boolean = false,
+    isFollowingAuthor: Boolean = false,
+    onToggleFollowAuthor: (String, String) -> Unit = { _, _ -> },
+    onToggleBlockAuthor: (String) -> Unit = {},
+    onDeleteMoment: ((() -> Unit) -> Unit)? = null
 ) {
     val palette = MomentaColors.current
     val context = LocalContext.current
@@ -136,6 +142,8 @@ fun MomentDetailScreen(
 
     var showComposer by remember { mutableStateOf(false) }
     var showEditMomentDialog by remember { mutableStateOf(false) }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+    var isDeletingMoment by remember { mutableStateOf(false) }
     var showShareToChatDialog by remember { mutableStateOf(false) }
     var editingContribution by remember { mutableStateOf<Contribution?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
@@ -175,6 +183,34 @@ fun MomentDetailScreen(
                                 modifier = Modifier.testTag("detail_edit_moment_btn")
                             ) {
                                 Icon(Icons.Outlined.Edit, contentDescription = "Edit Moment", tint = palette.primaryText)
+                            }
+                            if (onDeleteMoment != null) {
+                                IconButton(
+                                    onClick = { showDeleteConfirmDialog = true },
+                                    modifier = Modifier.testTag("detail_delete_moment_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Delete,
+                                        contentDescription = stringResource(
+                                            if (moment.isRemix) R.string.action_delete_ripple else R.string.action_delete_moment
+                                        ),
+                                        tint = palette.danger
+                                    )
+                                }
+                            }
+                        }
+                        if (moment.ownerId != currentUserId && moment.ownerId.isNotBlank()) {
+                            IconButton(
+                                onClick = { onToggleBlockAuthor(moment.ownerId) },
+                                modifier = Modifier.testTag("detail_block_author_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Block,
+                                    contentDescription = stringResource(
+                                        if (isAuthorBlocked) R.string.action_unblock_user else R.string.action_block_user
+                                    ),
+                                    tint = if (isAuthorBlocked) palette.danger else palette.secondaryText
+                                )
                             }
                         }
                         if (moment.visibilityEnum != MomentVisibility.PRIVATE && conversations.isNotEmpty()) {
@@ -223,13 +259,28 @@ fun MomentDetailScreen(
                     EditorialErrorBanner(momentState.message, stringResource(R.string.action_retry))
                 }
                 is UiState.Success -> {
-                    if (moment == null) {
-                        Box(Modifier.padding(24.dp)) {
+                    if (moment == null || isAuthorBlocked) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.padding(24.dp)
+                        ) {
                             Text(
-                                text = if (isArabic) "هذه اللحظة غير متاحة أو خاصة." else "This Moment is unavailable or restricted.",
+                                text = if (isAuthorBlocked) {
+                                    if (isArabic) "تم إخفاء هذا المحتوى لأنك حظرت صاحبه." else "This content is hidden because you blocked the author."
+                                } else {
+                                    if (isArabic) "هذه اللحظة غير متاحة أو خاصة." else "This Moment is unavailable or restricted."
+                                },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = palette.secondaryText
                             )
+                            if (isAuthorBlocked && moment != null) {
+                                EditorialChip(
+                                    label = stringResource(R.string.action_unblock_user),
+                                    accentColor = palette.mutedPurple,
+                                    onClick = { onToggleBlockAuthor(moment.ownerId) },
+                                    modifier = Modifier.testTag("detail_unblock_author_btn")
+                                )
+                            }
                         }
                     } else {
                         val isOwner = moment.ownerId == currentUserId
@@ -316,11 +367,27 @@ fun MomentDetailScreen(
                             Spacer(Modifier.height(12.dp))
                             Text(moment.title, style = MaterialTheme.typography.headlineLarge, color = palette.primaryText)
                             Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = "${moment.ownerDisplayName}${if (moment.ownerPseudonym.isNotBlank()) " · @${moment.ownerPseudonym}" else ""} · ${moment.participationEnum.label(isArabic)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = palette.secondaryText
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "${moment.ownerDisplayName}${if (moment.ownerPseudonym.isNotBlank()) " · @${moment.ownerPseudonym}" else ""} · ${moment.participationEnum.label(isArabic)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.secondaryText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (!isOwner && moment.ownerId.isNotBlank()) {
+                                    EditorialChip(
+                                        label = stringResource(if (isFollowingAuthor) R.string.action_following else R.string.action_follow),
+                                        selected = isFollowingAuthor,
+                                        accentColor = palette.neutralAccent,
+                                        onClick = { onToggleFollowAuthor(moment.ownerId, moment.ownerDisplayName) },
+                                        modifier = Modifier.testTag("detail_follow_author_btn")
+                                    )
+                                }
+                            }
                             if (moment.purpose.isNotBlank()) {
                                 Spacer(Modifier.height(10.dp))
                                 Text(
@@ -781,6 +848,54 @@ fun MomentDetailScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showReportDialog = false }) {
+                    Text(stringResource(R.string.action_cancel), color = palette.secondaryText)
+                }
+            }
+        )
+    }
+
+    if (showDeleteConfirmDialog && moment != null && onDeleteMoment != null) {
+        AlertDialog(
+            onDismissRequest = { if (!isDeletingMoment) showDeleteConfirmDialog = false },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = stringResource(R.string.delete_moment_confirm_title),
+                    color = palette.primaryText
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        if (moment.isRemix) R.string.delete_ripple_confirm_body else R.string.delete_moment_confirm_body
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.secondaryText
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !isDeletingMoment,
+                    onClick = {
+                        isDeletingMoment = true
+                        onDeleteMoment {
+                            isDeletingMoment = false
+                            showDeleteConfirmDialog = false
+                        }
+                    },
+                    modifier = Modifier.testTag("confirm_delete_moment_btn")
+                ) {
+                    Text(
+                        text = stringResource(if (moment.isRemix) R.string.action_delete_ripple else R.string.action_delete_moment),
+                        color = palette.danger
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isDeletingMoment,
+                    onClick = { showDeleteConfirmDialog = false }
+                ) {
                     Text(stringResource(R.string.action_cancel), color = palette.secondaryText)
                 }
             }

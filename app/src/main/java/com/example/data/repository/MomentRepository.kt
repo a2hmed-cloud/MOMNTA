@@ -982,6 +982,87 @@ class MomentRepository(private val db: FirebaseFirestore) {
         }
     }
 
+    /**
+     * Deletes an owner's non-archived Moment or Ripple.
+     * - Cleans up owned media subcollection documents first (while parent Moment still exists for rules check).
+     * - Safely decrements origin's remixCount if deleting a Ripple (origin Moment and unrelated descendants remain intact).
+     * - Decrements owner profile counter best-effort.
+     */
+    suspend fun deleteMoment(moment: Moment): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
+        val path = "moments/${moment.id}"
+        return try {
+            require(moment.ownerId == uid) { "Only the owner can delete this Moment." }
+            require(moment.lifecycleEnum != MomentLifecycle.ARCHIVED) {
+                "Archived Moments cannot be deleted."
+            }
+
+            // Best-effort cleanup of owned media documents BEFORE deleting the parent Moment doc
+            try {
+                val mediaDocs = db.collection("moments").document(moment.id)
+                    .collection("media")
+                    .get()
+                    .await()
+                mediaDocs.documents.forEach { doc ->
+                    try {
+                        doc.reference.delete().await()
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            }
+
+            // Delete the Moment / Ripple document itself (enforced by firestore.rules owner + !ARCHIVED)
+            db.collection("moments").document(moment.id).delete().await()
+
+            // If this was a Ripple, safely decrement the origin's remixCount without corrupting origin
+            if (moment.originMomentId.isNotBlank()) {
+                try {
+                    val originRef = db.collection("moments").document(moment.originMomentId)
+                    db.runTransaction { tx ->
+                        val snap = tx.get(originRef)
+                        if (snap.exists()) {
+                            val currentCount = snap.getLong("remixCount") ?: 0L
+                            if (currentCount > 0L) {
+                                tx.update(
+                                    originRef,
+                                    mapOf(
+                                        "remixCount" to (currentCount - 1L),
+                                        "updatedAt" to FieldValue.serverTimestamp()
+                                    )
+                                )
+                            }
+                        }
+                    }.await()
+                } catch (_: Exception) {
+                }
+            }
+
+            // Decrement owner profile counter best-effort (never fail deletion if profile doc differs)
+            try {
+                val profileRef = db.collection("users").document(uid)
+                val countField = if (moment.isRemix) "remixesCount" else "momentsCount"
+                db.runTransaction { tx ->
+                    val snap = tx.get(profileRef)
+                    if (snap.exists()) {
+                        val current = snap.getLong(countField) ?: 0L
+                        if (current > 0L) {
+                            tx.update(profileRef, countField, current - 1L)
+                        }
+                    }
+                }.await()
+            } catch (_: Exception) {
+            }
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun sendQuietNotification(
         recipientId: String,
         actorId: String,

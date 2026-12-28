@@ -5,10 +5,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -57,6 +60,7 @@ import androidx.navigation.navArgument
 import androidx.navigation.navDeepLink
 import com.example.core.common.AppLanguage
 import com.example.core.common.AppLanguageMode
+import com.example.core.common.MomentaDeepLinkTarget
 import com.example.core.designsystem.LocalFirestoreMediaLoader
 import com.example.core.designsystem.LocalMomentaWindowClass
 import com.example.core.designsystem.MomentaColors
@@ -130,7 +134,7 @@ fun MomentaAppShell(
     language: AppLanguage,
     languageMode: AppLanguageMode,
     themeMode: ThemeMode,
-    pendingDeepLinkMomentId: String?,
+    pendingDeepLinkTarget: MomentaDeepLinkTarget?,
     onDeepLinkConsumed: () -> Unit,
     onLanguageModeChange: (AppLanguageMode) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -145,6 +149,7 @@ fun MomentaAppShell(
     val privateInfo by vm.privateInfoState.collectAsStateWithLifecycle()
     val pulseState by vm.pulseMoments.collectAsStateWithLifecycle()
     val publicMomentsState by vm.publicMomentsState.collectAsStateWithLifecycle()
+    val exploreMomentsState by vm.exploreMomentsState.collectAsStateWithLifecycle()
     val myMomentsState by vm.myMomentsState.collectAsStateWithLifecycle()
     val selectedChannel by vm.selectedChannel.collectAsStateWithLifecycle()
     val exploreQuery by vm.exploreQuery.collectAsStateWithLifecycle()
@@ -155,6 +160,7 @@ fun MomentaAppShell(
     val interestSignals by vm.interestSignals.collectAsStateWithLifecycle()
     val connections by vm.connections.collectAsStateWithLifecycle()
     val blocks by vm.blocks.collectAsStateWithLifecycle()
+    val following by vm.following.collectAsStateWithLifecycle()
     val directoryProfiles by vm.directoryProfiles.collectAsStateWithLifecycle()
     val conversations by vm.conversations.collectAsStateWithLifecycle()
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
@@ -213,11 +219,17 @@ fun MomentaAppShell(
     var pendingRemixOrigin by remember { mutableStateOf<Moment?>(null) }
     var splitConversationId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(pendingDeepLinkMomentId) {
-        val targetId = pendingDeepLinkMomentId
-        if (!targetId.isNullOrBlank()) {
-            navigateToMomentSafely(navController, targetId)
-            onDeepLinkConsumed()
+    LaunchedEffect(pendingDeepLinkTarget) {
+        when (val target = pendingDeepLinkTarget) {
+            is MomentaDeepLinkTarget.MomentTarget -> {
+                navigateToMomentSafely(navController, target.momentId)
+                onDeepLinkConsumed()
+            }
+            is MomentaDeepLinkTarget.ConversationTarget -> {
+                navigateToConversationSafely(navController, target.conversationId)
+                onDeepLinkConsumed()
+            }
+            null -> {}
         }
     }
 
@@ -234,7 +246,7 @@ fun MomentaAppShell(
             Scaffold(
                 containerColor = palette.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
-                contentWindowInsets = WindowInsets.safeDrawing,
+                contentWindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout),
                 bottomBar = {
                     if (showChrome && !useRail) {
                         Column {
@@ -291,6 +303,7 @@ fun MomentaAppShell(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
                 ) {
                     if (showChrome && useRail) {
                         NavigationRail(
@@ -378,7 +391,7 @@ fun MomentaAppShell(
                                     isArabic = isArabic,
                                     query = exploreQuery,
                                     typeFilter = exploreTypeFilter,
-                                    momentsState = publicMomentsState,
+                                    momentsState = exploreMomentsState,
                                     savedMoments = savedMoments,
                                     onQueryChange = vm::setExploreQuery,
                                     onTypeFilterChange = vm::setExploreTypeFilter,
@@ -437,12 +450,15 @@ fun MomentaAppShell(
                                     currentUserId = currentUserId,
                                     connections = connections,
                                     blocks = blocks,
+                                    following = following,
                                     directoryProfiles = directoryProfiles,
                                     conversations = conversations,
                                     shareableMoments = shareableMoments,
                                     onAcceptRequest = vm::acceptConnection,
                                     onRemoveConnection = vm::removeConnection,
                                     onSendRequest = { vm.sendConnectionRequest(it) },
+                                    onFollowUser = vm::followUser,
+                                    onUnfollowUser = vm::unfollowUser,
                                     onBlockUser = vm::blockUser,
                                     onUnblockUser = vm::unblockUser,
                                     onMessageUser = { otherId, otherName ->
@@ -468,6 +484,10 @@ fun MomentaAppShell(
                                     selectedConversationMessages = mergedSplitMsgs,
                                     onSelectConversationForSplit = { splitConversationId = it },
                                     onSendSplitMessage = { conv, text -> vm.sendMessage(conv, text) },
+                                    onSendSplitImageMessage = { conv, uri, caption -> vm.sendImageMessage(conv, uri, caption) },
+                                    onSendSplitVoiceMessage = { conv, path, dur, caption -> vm.sendVoiceMessage(conv, path, dur, caption) },
+                                    onLoadChatImageBitmap = vm::loadChatMediaBitmap,
+                                    onLoadChatAudioFile = vm::loadChatMediaAudioFile,
                                     onRetrySplitMessage = { conv, failed -> vm.retryMessage(conv, failed) },
                                     onShareMomentInSplit = { conv, m, note -> vm.shareMomentInConversation(conv, m, note) },
                                     onMarkSplitRead = vm::markMessagesRead,
@@ -521,6 +541,12 @@ fun MomentaAppShell(
                                     }
                                 }
 
+                                val loadedMoment = (detailMomentState as? UiState.Success)?.data
+                                val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
+                                val followedIds = remember(following) { following.map { it.targetId }.toSet() }
+                                val isAuthorBlocked = loadedMoment != null && loadedMoment.ownerId in blockedIds
+                                val isFollowingAuthor = loadedMoment != null && loadedMoment.ownerId in followedIds
+
                                 MomentDetailScreen(
                                     isArabic = isArabic,
                                     currentUserId = currentUserId,
@@ -566,7 +592,23 @@ fun MomentaAppShell(
                                     onRespondConsent = detailVm::respondToConsent,
                                     onFinalizeArchive = detailVm::finalizeArchive,
                                     onGenerateArchiveSummary = { detailVm.generateArchiveSummary(isArabic) },
-                                    onReport = { id, reason -> vm.reportContent("MOMENT", id, reason) }
+                                    onReport = { id, reason -> vm.reportContent("MOMENT", id, reason) },
+                                    isAuthorBlocked = isAuthorBlocked,
+                                    isFollowingAuthor = isFollowingAuthor,
+                                    onToggleFollowAuthor = { targetId, targetName ->
+                                        if (targetId in followedIds) vm.unfollowUser(targetId)
+                                        else vm.followUser(targetId, targetName)
+                                    },
+                                    onToggleBlockAuthor = { targetId ->
+                                        if (targetId in blockedIds) vm.unblockUser(targetId)
+                                        else vm.blockUser(targetId)
+                                    },
+                                    onDeleteMoment = { onFinished ->
+                                        detailVm.deleteMoment(
+                                            onDeleted = { navController.popBackStack() },
+                                            onFinished = onFinished
+                                        )
+                                    }
                                 )
                             }
 
@@ -610,7 +652,11 @@ fun MomentaAppShell(
 
                             composable(
                                 route = NavRoutes.CONVERSATION,
-                                arguments = listOf(navArgument("conversationId") { type = NavType.StringType })
+                                arguments = listOf(navArgument("conversationId") { type = NavType.StringType }),
+                                deepLinks = listOf(
+                                    navDeepLink { uriPattern = "momenta://conversation/{conversationId}" },
+                                    navDeepLink { uriPattern = "${com.example.BuildConfig.APP_LINKS_BASE_URL}/conversation/{conversationId}" }
+                                )
                             ) { entry ->
                                 val convId = entry.arguments?.getString("conversationId").orEmpty()
                                 val conversation = conversations.firstOrNull { it.id == convId }
@@ -621,6 +667,10 @@ fun MomentaAppShell(
                                     val pending = pendingChatMessages[convId].orEmpty()
                                         .filterNot { it.clientMessageId in syncedIds }
                                     messages + pending
+                                }
+                                val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
+                                val peerId = remember(conversation, currentUserId) {
+                                    conversation?.takeIf { !it.isGroupConversation }?.memberUids?.firstOrNull { it != currentUserId }
                                 }
                                 ConversationScreen(
                                     isArabic = isArabic,
@@ -643,7 +693,17 @@ fun MomentaAppShell(
                                     onLoadPeerVerification = vm::loadPeerVerification,
                                     onMarkPeerVerified = vm::markPeerVerified,
                                     onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
-                                    onBlockUser = vm::blockUser
+                                    onBlockUser = vm::blockUser,
+                                    onUnblockUser = vm::unblockUser,
+                                    isPeerBlocked = peerId != null && peerId in blockedIds,
+                                    onSendImageMessage = { uri, caption ->
+                                        if (conversation != null) vm.sendImageMessage(conversation, uri, caption)
+                                    },
+                                    onSendVoiceMessage = { path, dur, caption ->
+                                        if (conversation != null) vm.sendVoiceMessage(conversation, path, dur, caption)
+                                    },
+                                    onLoadChatImageBitmap = vm::loadChatMediaBitmap,
+                                    onLoadChatAudioFile = vm::loadChatMediaAudioFile
                                 )
                             }
 
@@ -731,6 +791,21 @@ private fun navigateToMomentSafely(
             if (popUpToPulse) {
                 popUpTo(NavRoutes.PULSE)
             }
+            launchSingleTop = true
+        }
+    } catch (_: IllegalArgumentException) {
+    } catch (_: IllegalStateException) {
+    }
+}
+
+private fun navigateToConversationSafely(
+    navController: androidx.navigation.NavController,
+    conversationId: String
+) {
+    val cleanId = conversationId.trim()
+    if (cleanId.isBlank() || cleanId.contains("/")) return
+    try {
+        navController.navigate(NavRoutes.conversation(cleanId)) {
             launchSingleTop = true
         }
     } catch (_: IllegalArgumentException) {

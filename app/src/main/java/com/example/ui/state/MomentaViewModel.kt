@@ -15,12 +15,17 @@ import com.example.data.repository.MomentSuggestion
 import com.example.data.repository.PeerVerificationInfo
 import com.example.data.repository.SocialRepository
 import com.example.domain.model.AppNotification
+import android.graphics.Bitmap
+import android.net.Uri
+import com.example.core.crypto.ChatMediaCrypto
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
+import com.example.domain.model.FollowEdge
 import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
+import java.io.File
 import java.util.UUID
 import com.example.domain.model.MomentType
 import com.example.domain.model.MomentVisibility
@@ -189,6 +194,28 @@ class MomentaViewModel(
             emit(emptyList())
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val following: StateFlow<List<FollowEdge>> = container.socialRepository
+        .observeFollowing(currentUserId)
+        .catch { error ->
+            if (error.isPureCancellation()) throw error
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val exploreMomentsState: StateFlow<UiState<List<Moment>>> = combine(
+        publicMomentsState,
+        blocks
+    ) { momentsUi, blockList ->
+        when (momentsUi) {
+            is UiState.Loading -> UiState.Loading
+            is UiState.Error -> UiState.Error(momentsUi.message)
+            is UiState.Success -> {
+                val blockedIds = blockList.map { it.blockedId }.toSet()
+                UiState.Success(momentsUi.data.filterNot { it.ownerId in blockedIds })
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), UiState.Loading)
 
     val pulseMoments: StateFlow<UiState<List<RankedMoment>>> = combine(
         publicMomentsState,
@@ -469,6 +496,23 @@ class MomentaViewModel(
         }
     }
 
+    fun followUser(targetId: String, targetName: String) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        viewModelScope.launch {
+            container.socialRepository.followUser(myName, targetId, targetName)
+                .onSuccess { _feedbackMessage.value = "Following $targetName" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not follow user." }
+        }
+    }
+
+    fun unfollowUser(targetId: String) {
+        viewModelScope.launch {
+            container.socialRepository.unfollowUser(targetId)
+                .onSuccess { _feedbackMessage.value = "Unfollowed" }
+                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not unfollow user." }
+        }
+    }
+
     fun reportContent(targetType: String, targetId: String, reason: String) {
         viewModelScope.launch {
             container.socialRepository.submitReport(targetType, targetId, reason)
@@ -533,10 +577,154 @@ class MomentaViewModel(
         }
     }
 
+    fun sendImageMessage(
+        conversation: Conversation,
+        localUriString: String,
+        caption: String = "",
+        retryClientMessageId: String? = null
+    ) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        val clientMsgId = retryClientMessageId
+            ?: "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        val pending = ChatMessage(
+            id = clientMsgId,
+            conversationId = conversation.id,
+            senderId = currentUserId,
+            senderName = myName,
+            body = caption.trim(),
+            memberUids = conversation.memberUids,
+            readByUids = listOf(currentUserId),
+            messageType = ChatMediaCrypto.KIND_IMAGE,
+            mediaKind = ChatMediaCrypto.KIND_IMAGE,
+            mediaMimeType = "image/jpeg",
+            encrypted = conversation.encrypted,
+            clientMessageId = clientMsgId,
+            createdAt = com.google.firebase.Timestamp.now(),
+            deliveryStatus = MessageDeliveryStatus.SENDING,
+            localMediaUri = localUriString,
+            uploadProgress = 0.05f
+        )
+        upsertPendingMessage(conversation.id, pending)
+
+        viewModelScope.launch {
+            val uri = runCatching { Uri.parse(localUriString) }.getOrNull()
+            if (uri == null) {
+                upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED))
+                _feedbackMessage.value = "Selected image could not be opened."
+                return@launch
+            }
+            val compressed = container.mediaStorageRepository.compressImageForChat(
+                uri,
+                maxBytes = ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES
+            ).getOrElse { err ->
+                upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED))
+                _feedbackMessage.value = err.localizedMessage ?: "Could not prepare image."
+                return@launch
+            }
+            container.socialRepository.sendMediaMessage(
+                conversation = conversation,
+                senderName = myName,
+                mediaKind = ChatMediaCrypto.KIND_IMAGE,
+                rawBytes = compressed.bytes,
+                mimeType = compressed.contentType,
+                caption = caption,
+                width = compressed.width,
+                height = compressed.height,
+                clientMessageId = clientMsgId,
+                onProgress = { progress ->
+                    upsertPendingMessage(conversation.id, pending.copy(uploadProgress = progress))
+                }
+            ).onSuccess {
+                removePendingMessage(conversation.id, clientMsgId)
+            }.onFailure { err ->
+                upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED, uploadProgress = 0f))
+                _feedbackMessage.value = err.localizedMessage ?: "Image failed to send."
+            }
+        }
+    }
+
+    fun sendVoiceMessage(
+        conversation: Conversation,
+        filePath: String,
+        durationMs: Long,
+        caption: String = "",
+        retryClientMessageId: String? = null
+    ) {
+        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
+        val clientMsgId = retryClientMessageId
+            ?: "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        val pending = ChatMessage(
+            id = clientMsgId,
+            conversationId = conversation.id,
+            senderId = currentUserId,
+            senderName = myName,
+            body = caption.trim(),
+            memberUids = conversation.memberUids,
+            readByUids = listOf(currentUserId),
+            messageType = ChatMediaCrypto.KIND_AUDIO,
+            mediaKind = ChatMediaCrypto.KIND_AUDIO,
+            mediaMimeType = "audio/mp4",
+            mediaDurationMs = durationMs,
+            encrypted = conversation.encrypted,
+            clientMessageId = clientMsgId,
+            createdAt = com.google.firebase.Timestamp.now(),
+            deliveryStatus = MessageDeliveryStatus.SENDING,
+            localMediaUri = filePath,
+            uploadProgress = 0.05f
+        )
+        upsertPendingMessage(conversation.id, pending)
+
+        viewModelScope.launch {
+            val file = File(filePath)
+            val rawBytes = runCatching {
+                require(file.exists() && file.length() > 0L) { "Voice recording is empty." }
+                require(file.length() <= ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES) {
+                    "Voice note is too large (max ${ChatMediaCrypto.MAX_MEDIA_PLAIN_BYTES / 1000} KB)."
+                }
+                file.readBytes()
+            }.getOrElse { err ->
+                upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED))
+                _feedbackMessage.value = err.localizedMessage ?: "Voice note could not be read."
+                return@launch
+            }
+            container.socialRepository.sendMediaMessage(
+                conversation = conversation,
+                senderName = myName,
+                mediaKind = ChatMediaCrypto.KIND_AUDIO,
+                rawBytes = rawBytes,
+                mimeType = "audio/mp4",
+                caption = caption,
+                durationMs = durationMs,
+                clientMessageId = clientMsgId,
+                onProgress = { progress ->
+                    upsertPendingMessage(conversation.id, pending.copy(uploadProgress = progress))
+                }
+            ).onSuccess {
+                removePendingMessage(conversation.id, clientMsgId)
+                runCatching { file.delete() }
+            }.onFailure { err ->
+                upsertPendingMessage(conversation.id, pending.copy(deliveryStatus = MessageDeliveryStatus.FAILED, uploadProgress = 0f))
+                _feedbackMessage.value = err.localizedMessage ?: "Voice note failed to send."
+            }
+        }
+    }
+
     fun retryMessage(conversation: Conversation, failedMessage: ChatMessage) {
         val cid = failedMessage.clientMessageId.ifBlank { failedMessage.id }
-        sendMessage(conversation, failedMessage.body, retryClientMessageId = cid)
+        when {
+            failedMessage.isImageMessage && failedMessage.localMediaUri.isNotBlank() ->
+                sendImageMessage(conversation, failedMessage.localMediaUri, failedMessage.body, retryClientMessageId = cid)
+            failedMessage.isAudioMessage && failedMessage.localMediaUri.isNotBlank() ->
+                sendVoiceMessage(conversation, failedMessage.localMediaUri, failedMessage.mediaDurationMs, failedMessage.body, retryClientMessageId = cid)
+            else -> sendMessage(conversation, failedMessage.body, retryClientMessageId = cid)
+        }
     }
+
+    suspend fun loadChatMediaBitmap(msg: ChatMessage): Bitmap? =
+        container.socialRepository.loadChatMediaBitmap(msg)
+
+    suspend fun loadChatMediaAudioFile(msg: ChatMessage, cacheDir: File): File? =
+        container.socialRepository.loadChatMediaAudioFile(msg, cacheDir)
 
     private fun upsertPendingMessage(conversationId: String, msg: ChatMessage) {
         val current = _pendingChatMessages.value.toMutableMap()
