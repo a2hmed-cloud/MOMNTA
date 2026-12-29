@@ -6,8 +6,12 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,12 +21,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.SettingsBrightness
@@ -57,6 +65,10 @@ import com.example.core.designsystem.EditorialSecondaryButton
 import com.example.core.designsystem.MomentaColors
 import com.example.core.designsystem.ThemeMode
 import com.example.core.firebase.FcmTokenManager
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.core.preferences.AppIconOption
 import com.example.core.update.UpdateUiState
 import com.example.domain.model.UserPrivateInfo
 import com.example.domain.model.UserProfile
@@ -74,6 +86,8 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onLanguageModeChange: (AppLanguageMode) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
+    selectedAppIcon: AppIconOption = AppIconOption.OBSIDIAN,
+    onAppIconChange: (AppIconOption) -> Unit = {},
     onSaveProfile: (String, String, String, AppLanguage, List<String>) -> Unit,
     onSavePrivacy: (String, String, Boolean) -> Unit,
     onOpenNotificationPrefs: () -> Unit = {},
@@ -177,6 +191,83 @@ fun SettingsScreen(
                     onClick = { onThemeModeChange(ThemeMode.DARK) },
                     modifier = Modifier.testTag("settings_theme_dark")
                 )
+            }
+
+            // Selectable Launcher App Icon
+            Spacer(Modifier.height(22.dp))
+            HorizontalDivider(color = palette.border)
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = if (isArabic) "أيقونة التطبيق" else "App Icon",
+                style = MaterialTheme.typography.labelLarge,
+                color = palette.neutralAccent
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (isArabic) "اختار شكل الأيقونة اللي يظهر على شاشة موبايلك." else "Choose the icon style shown on your home screen.",
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.secondaryText
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                AppIconOption.entries.forEach { option ->
+                    val isSelected = selectedAppIcon == option
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(74.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onAppIconChange(option) }
+                            .padding(vertical = 4.dp)
+                            .testTag("settings_app_icon_${option.code.lowercase()}")
+                    ) {
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) palette.mutedPurple else palette.border
+                                ),
+                                modifier = Modifier.size(62.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(option.previewRes),
+                                    contentDescription = if (isArabic) option.labelAr else option.labelEn,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            if (isSelected) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.mutedPurple)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Check,
+                                        contentDescription = null,
+                                        tint = palette.onAccentLight,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (isArabic) option.labelAr else option.labelEn,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSelected) palette.primaryText else palette.secondaryText,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // Language & Direction (4 modes: Automatic, Egyptian Arabic, Standard Arabic, English)

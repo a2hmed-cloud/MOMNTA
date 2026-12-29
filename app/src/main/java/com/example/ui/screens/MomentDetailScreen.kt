@@ -526,28 +526,46 @@ fun MomentDetailScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.secondaryText
                                     )
-                                    if ((isClosing || isArchived) && myContributions.isNotEmpty()) {
+                                    val myArchiveRequest = archiveRequests.firstOrNull { it.contributorId == currentUserId }
+                                    val myCurrentConsent = myContributions.firstOrNull()?.consentEnum
+                                        ?: myArchiveRequest?.statusEnum
+                                        ?: ArchiveConsentState.PENDING
+                                    if (isClosing && (myContributions.isNotEmpty() || myArchiveRequest != null)) {
                                         Text(
-                                            text = if (myPendingConsent) stringResource(R.string.archive_pending) else "Your choice: ${myContributions.first().consentEnum.label(isArabic)}",
+                                            text = if (myCurrentConsent == ArchiveConsentState.PENDING) {
+                                                stringResource(R.string.archive_pending)
+                                            } else {
+                                                if (isArabic) "قرارك: ${myCurrentConsent.label(true)}" else "Your choice: ${myCurrentConsent.label(false)}"
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             color = palette.neutralAccent
                                         )
                                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                             EditorialChip(
                                                 label = stringResource(R.string.archive_approve),
-                                                selected = myContributions.first().consentEnum == ArchiveConsentState.APPROVED,
+                                                selected = myCurrentConsent == ArchiveConsentState.APPROVED,
                                                 accentColor = palette.success,
                                                 onClick = { onRespondConsent(ArchiveConsentState.APPROVED) },
                                                 modifier = Modifier.testTag("consent_approve_btn")
                                             )
                                             EditorialChip(
                                                 label = stringResource(R.string.archive_decline),
-                                                selected = myContributions.first().consentEnum == ArchiveConsentState.DECLINED,
+                                                selected = myCurrentConsent == ArchiveConsentState.DECLINED,
                                                 accentColor = palette.danger,
                                                 onClick = { onRespondConsent(ArchiveConsentState.DECLINED) },
                                                 modifier = Modifier.testTag("consent_decline_btn")
                                             )
                                         }
+                                    } else if (isArchived && (myContributions.isNotEmpty() || myArchiveRequest != null)) {
+                                        Text(
+                                            text = if (isArabic) {
+                                                "قرارك النهائي: ${myCurrentConsent.label(true)}"
+                                            } else {
+                                                "Final choice: ${myCurrentConsent.label(false)}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.secondaryText
+                                        )
                                     }
                                     if (isOwner && !isClosing && !isArchived) {
                                         EditorialSecondaryButton(

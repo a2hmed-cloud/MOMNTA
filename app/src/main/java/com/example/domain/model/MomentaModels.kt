@@ -342,6 +342,8 @@ data class Conversation(
     val originMomentId: String = "",
     val conversationKind: String = "DIRECT",
     val unreadCount: Long = 0L,
+    val lastMessageSenderId: String = "",
+    val unreadCounts: Map<String, Long> = emptyMap(),
     val encrypted: Boolean = false,
     val activeMembers: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -349,19 +351,34 @@ data class Conversation(
 ) {
     val isGroupConversation: Boolean get() = conversationKind == "GROUP" || memberUids.size > 2
 
+    fun unreadCountFor(uid: String): Long {
+        if (uid.isBlank()) return 0L
+        return (unreadCounts[uid] ?: 0L).coerceAtLeast(0L)
+    }
+
     fun isMemberActivelyViewing(
         uid: String,
         nowMs: Long = System.currentTimeMillis(),
         windowMs: Long = ACTIVE_PRESENCE_WINDOW_MS
     ): Boolean {
         val ts = activeMembers[uid] ?: return false
-        val ageMs = nowMs - ts.toDate().time
-        return ageMs in -MAX_CLOCK_SKEW_MS..windowMs
+        return isTimestampFresh(ts, nowMs, windowMs)
     }
 
     companion object {
         const val ACTIVE_PRESENCE_WINDOW_MS = 120_000L
+        const val ONLINE_PRESENCE_WINDOW_MS = 120_000L
         private const val MAX_CLOCK_SKEW_MS = 30_000L
+
+        fun isTimestampFresh(
+            ts: Timestamp?,
+            nowMs: Long = System.currentTimeMillis(),
+            windowMs: Long = ONLINE_PRESENCE_WINDOW_MS
+        ): Boolean {
+            if (ts == null) return false
+            val ageMs = nowMs - ts.toDate().time
+            return ageMs in -MAX_CLOCK_SKEW_MS..windowMs
+        }
     }
 }
 
@@ -394,6 +411,9 @@ data class ChatMessage(
     val mediaDurationMs: Long = 0L,
     val mediaWidth: Int = 0,
     val mediaHeight: Int = 0,
+    val replyToMessageId: String = "",
+    val replyToSenderName: String = "",
+    val replyToPreview: String = "",
     val clientMessageId: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @get:com.google.firebase.firestore.Exclude val deliveryStatus: MessageDeliveryStatus = MessageDeliveryStatus.SENT,

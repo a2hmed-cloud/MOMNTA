@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Reply
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.Block
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.outlined.Wallpaper
@@ -152,7 +154,14 @@ fun ConversationScreen(
     onSetWallpaper: (String?) -> Unit = {},
     onToggleReaction: (String, String) -> Unit = { _, _ -> },
     onOpenUserProfile: (String) -> Unit = {},
-    onPresenceChanged: (String, Boolean) -> Unit = { _, _ -> }
+    onPresenceChanged: (String, Boolean) -> Unit = { _, _ -> },
+    onSendReplyMessage: ((String, ChatMessage) -> Unit)? = null,
+    appearance: com.example.core.preferences.ChatAppearanceSettings = com.example.core.preferences.ChatAppearanceSettings(),
+    onBubbleShapeChange: (com.example.core.preferences.ChatBubbleShape) -> Unit = {},
+    onBubbleThemeChange: (com.example.core.preferences.ChatBubbleTheme) -> Unit = {},
+    onWallpaperPresetChange: (com.example.core.preferences.ChatWallpaperPreset) -> Unit = {},
+    displayTitleOverride: String? = null,
+    onClearUnread: () -> Unit = {}
 ) {
     val palette = MomentaColors.current
     val context = LocalContext.current
@@ -165,6 +174,8 @@ fun ConversationScreen(
     var viewerData by remember { mutableStateOf<MomentImageViewerData?>(null) }
     var showSharePicker by remember { mutableStateOf(false) }
     var showMenu by remember { mutableStateOf(false) }
+    var showAppearanceSheet by remember { mutableStateOf(false) }
+    var replyingTo by remember(conversation?.id) { mutableStateOf<ChatMessage?>(null) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportReason by remember { mutableStateOf("") }
     var showSafetyDialog by remember { mutableStateOf(false) }
@@ -175,6 +186,14 @@ fun ConversationScreen(
     var lastLatestMsgId by remember(conversation?.id) { mutableStateOf("") }
     var forceScrollToLatest by remember { mutableStateOf(false) }
     val reactionEmojis = remember { listOf("❤️", "👍", "😂", "😮", "🙏") }
+    val messagesById = remember(messages) {
+        messages.associateBy { it.id }
+    }
+    val bubbleTheme = appearance.bubbleTheme
+    val myBubbleBg = if (palette.isDark) bubbleTheme.myBgDark else bubbleTheme.myBgLight
+    val myBubbleText = if (palette.isDark) bubbleTheme.myTextDark else bubbleTheme.myTextLight
+    val peerBubbleBg = if (palette.isDark) bubbleTheme.peerBgDark else bubbleTheme.peerBgLight
+    val chatAccent = if (palette.isDark) bubbleTheme.accentDark else bubbleTheme.accentLight
 
     val listState = rememberLazyListState()
     val audioRecorder = remember(context) { ChatAudioRecorder(context) }
@@ -358,11 +377,12 @@ fun ConversationScreen(
         }
     }
 
-    val resolvedTitle = remember(conversation, currentUserId) {
-        if (conversation == null) {
-            if (isArabic) "محادثة" else "Conversation"
-        } else {
-            SocialRepository.resolveConversationTitle(conversation, currentUserId)
+    val resolvedTitle = remember(conversation, currentUserId, displayTitleOverride, isArabic) {
+        val override = displayTitleOverride?.trim()?.takeIf { it.isNotBlank() }
+        when {
+            override != null -> override
+            conversation == null -> if (isArabic) "محادثة" else "Conversation"
+            else -> SocialRepository.resolveConversationTitle(conversation, currentUserId)
         }
     }
     val otherPeerId = remember(conversation, currentUserId) {
@@ -389,10 +409,15 @@ fun ConversationScreen(
         }
     }
 
-    // Mark incoming messages read when conversation opens or new messages arrive
+    // Mark incoming messages read and reset per-chat unread counter when conversation opens or receives new messages
     LaunchedEffect(conversation?.id, messages.size) {
         if (conversation != null && messages.isNotEmpty()) {
             onMarkRead(messages)
+        }
+    }
+    LaunchedEffect(conversation?.id, conversation?.unreadCountFor(currentUserId)) {
+        if (conversation != null && conversation.unreadCountFor(currentUserId) > 0L) {
+            onClearUnread()
         }
     }
 
@@ -565,6 +590,14 @@ fun ConversationScreen(
                             modifier = Modifier.background(palette.elevatedSurface)
                         ) {
                             DropdownMenuItem(
+                                text = { Text(if (isArabic) "تخصيص الشات (فقاعات وألوان)" else "Customize chat", color = palette.primaryText) },
+                                leadingIcon = { Icon(Icons.Outlined.Palette, contentDescription = null, tint = chatAccent) },
+                                onClick = {
+                                    showMenu = false
+                                    showAppearanceSheet = true
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.chat_wallpaper_set), color = palette.primaryText) },
                                 leadingIcon = { Icon(Icons.Outlined.Wallpaper, contentDescription = null, tint = palette.mutedPurple) },
                                 onClick = {
@@ -680,7 +713,13 @@ fun ConversationScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(palette.background.copy(alpha = if (palette.isDark) 0.72f else 0.78f))
+                            .background(palette.background.copy(alpha = if (palette.isDark) 0.64f else 0.72f))
+                    )
+                } else if (appearance.wallpaperPreset != com.example.core.preferences.ChatWallpaperPreset.NONE) {
+                    ChatWallpaperBackdrop(
+                        preset = appearance.wallpaperPreset,
+                        isDark = palette.isDark,
+                        modifier = Modifier.fillMaxSize()
                     )
                 }
 
@@ -743,14 +782,15 @@ fun ConversationScreen(
                                     }
                                     val bubbleColor = when {
                                         isFailed -> palette.danger.copy(alpha = 0.14f)
-                                        isMine -> palette.mutedPurpleDeep.copy(alpha = if (palette.isDark) 0.55f else 0.18f)
-                                        else -> palette.surface
+                                        isMine -> myBubbleBg
+                                        else -> peerBubbleBg
                                     }
                                     val bubbleBorder = when {
                                         isFailed -> palette.danger.copy(alpha = 0.6f)
-                                        isMine -> palette.mutedPurple.copy(alpha = 0.45f)
-                                        else -> palette.border
+                                        isMine -> chatAccent.copy(alpha = 0.35f)
+                                        else -> palette.border.copy(alpha = 0.8f)
                                     }
+                                    val bubbleTextColor = if (isMine && !isFailed) myBubbleText else palette.primaryText
 
                                     Box(
                                         contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
@@ -796,17 +836,31 @@ fun ConversationScreen(
                                                                 )
                                                             }
                                                         }
+                                                        Box(
+                                                            contentAlignment = Alignment.Center,
+                                                            modifier = Modifier
+                                                                .minimumInteractiveComponentSize()
+                                                                .clip(RoundedCornerShape(14.dp))
+                                                                .clickable {
+                                                                    replyingTo = msg
+                                                                    activeReactionMsgId = null
+                                                                }
+                                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                                .testTag("chat_reply_action_${msg.id}")
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = Icons.AutoMirrored.Outlined.Reply,
+                                                                contentDescription = if (isArabic) "رد" else "Reply",
+                                                                tint = chatAccent,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
 
                                             Surface(
-                                                shape = RoundedCornerShape(
-                                                    topStart = 16.dp,
-                                                    topEnd = 16.dp,
-                                                    bottomStart = if (isMine) 16.dp else 4.dp,
-                                                    bottomEnd = if (isMine) 4.dp else 16.dp
-                                                ),
+                                                shape = appearance.bubbleShape.shapeFor(isMine = isMine, isRtl = isArabic),
                                                 color = bubbleColor,
                                                 border = BorderStroke(1.dp, bubbleBorder),
                                                 modifier = Modifier
@@ -843,6 +897,32 @@ fun ConversationScreen(
                                                                         mod
                                                                     }
                                                                 }
+                                                        )
+                                                    }
+                                                    if (msg.replyToMessageId.isNotBlank()) {
+                                                        val liveTarget = messagesById[msg.replyToMessageId]
+                                                        val quoteSender = liveTarget?.senderName?.takeIf { it.isNotBlank() }
+                                                            ?: msg.replyToSenderName.ifBlank { if (isArabic) "عضو" else "Member" }
+                                                        val quotePreview = when {
+                                                            liveTarget != null && liveTarget.body.isNotBlank() && !liveTarget.decryptError -> liveTarget.body.replace("\n", " ")
+                                                            liveTarget != null && liveTarget.isAudioMessage -> if (isArabic) "رسالة صوتية" else "Voice note"
+                                                            liveTarget != null && liveTarget.isImageMessage -> if (isArabic) "صورة" else "Photo"
+                                                            liveTarget != null && liveTarget.sharedMomentTitle.isNotBlank() -> liveTarget.sharedMomentTitle
+                                                            else -> msg.replyToPreview
+                                                        }
+                                                        ChatQuotedReplyBlock(
+                                                            senderName = quoteSender,
+                                                            previewText = quotePreview,
+                                                            accentColor = chatAccent,
+                                                            textColor = bubbleTextColor,
+                                                            isMine = isMine,
+                                                            onClick = {
+                                                                val idx = messages.indexOfFirst { it.id == msg.replyToMessageId }
+                                                                if (idx >= 0) {
+                                                                    val scrollIdx = if (hasMoreMessages) idx + 1 else idx
+                                                                    scope.launch { listState.animateScrollToItem(scrollIdx) }
+                                                                }
+                                                            }
                                                         )
                                                     }
                                                     if (msg.hasSharedMoment) {
@@ -899,7 +979,7 @@ fun ConversationScreen(
                                                             Text(
                                                                 text = msg.body,
                                                                 style = MaterialTheme.typography.bodyMedium,
-                                                                color = palette.primaryText
+                                                                color = bubbleTextColor
                                                             )
                                                         }
                                                     }
@@ -942,7 +1022,7 @@ fun ConversationScreen(
                                                                     Icon(
                                                                         imageVector = if (readByOthers) Icons.Outlined.DoneAll else Icons.Outlined.Done,
                                                                         contentDescription = if (readByOthers) "Read" else "Sent",
-                                                                        tint = if (readByOthers) palette.mutedPurple else palette.secondaryText,
+                                                                        tint = if (readByOthers) chatAccent else palette.secondaryText,
                                                                         modifier = Modifier.size(14.dp)
                                                                     )
                                                                 }
@@ -1071,6 +1151,16 @@ fun ConversationScreen(
                     }
                 }
             } else {
+                val replyTarget = replyingTo
+                if (replyTarget != null) {
+                    ChatReplyBanner(
+                        target = replyTarget,
+                        accentColor = chatAccent,
+                        isArabic = isArabic,
+                        onDismiss = { replyingTo = null },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
                 ChatComposerBar(
                     conversationId = conversation?.id,
                     isArabic = isArabic,
@@ -1126,7 +1216,15 @@ fun ConversationScreen(
                         pendingAudioDraft = null
                         scope.launch(Dispatchers.IO) { runCatching { oldDraft?.file?.delete() } }
                     },
-                    onSendText = { text -> onSendMessage(text) },
+                    onSendText = { text ->
+                        val activeReply = replyingTo
+                        replyingTo = null
+                        if (activeReply != null && onSendReplyMessage != null) {
+                            onSendReplyMessage(text, activeReply)
+                        } else {
+                            onSendMessage(text)
+                        }
+                    },
                     onSendImage = { img, caption ->
                         onSendImageMessage(img, caption)
                         pendingImageUri = null
@@ -1285,6 +1383,42 @@ fun ConversationScreen(
             confirmButton = {
                 TextButton(onClick = { showSharePicker = false }) {
                     Text(stringResource(R.string.action_cancel), color = palette.secondaryText)
+                }
+            }
+        )
+    }
+
+    if (showAppearanceSheet) {
+        ChatAppearanceBottomSheet(
+            isArabic = isArabic,
+            appearance = appearance,
+            hasCustomWallpaper = !wallpaperPath.isNullOrBlank(),
+            onDismiss = { showAppearanceSheet = false },
+            onShapeChange = onBubbleShapeChange,
+            onThemeChange = onBubbleThemeChange,
+            onPresetChange = { preset ->
+                if (!wallpaperPath.isNullOrBlank()) {
+                    val oldPath = wallpaperPath
+                    onSetWallpaper(null)
+                    scope.launch(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
+                }
+                onWallpaperPresetChange(preset)
+            },
+            onPickCustomPhoto = {
+                showAppearanceSheet = false
+                try {
+                    wallpaperPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                } catch (_: Exception) {
+                    mediaHint = if (isArabic) "تعذّر فتح معرض الصور." else "Could not open photo picker."
+                }
+            },
+            onRemoveCustomPhoto = {
+                val oldPath = wallpaperPath
+                onSetWallpaper(null)
+                if (!oldPath.isNullOrBlank()) {
+                    scope.launch(Dispatchers.IO) { runCatching { File(oldPath).delete() } }
                 }
             }
         )

@@ -306,6 +306,8 @@ service cloud.firestore {
              (!('memberNames' in data) || isBoundedStringList(data.memberNames, 10)) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
              isOptString(data, 'lastMessagePreview', 200) &&
+             isOptString(data, 'lastMessageSenderId', 128) &&
+             (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 10)) &&
              (!('conversationKind' in data) || data.conversationKind in ['DIRECT', 'GROUP']) &&
              (!('encrypted' in data) || data.encrypted is bool) &&
              (!('activeMembers' in data) || (data.activeMembers is map && data.activeMembers.size() <= 10)) &&
@@ -358,6 +360,9 @@ service cloud.firestore {
              (!('cipherEnvelopes' in data) || (data.cipherEnvelopes is map && data.cipherEnvelopes.size() >= 1 && data.cipherEnvelopes.size() <= 40)) &&
              isOptString(data, 'signature', 1024) &&
              (!('reactions' in data) || (data.reactions is map && data.reactions.size() <= 10)) &&
+             isOptString(data, 'replyToMessageId', 128) &&
+             isOptString(data, 'replyToSenderName', 60) &&
+             isOptString(data, 'replyToPreview', 240) &&
              isOptString(data, 'clientMessageId', 128) &&
              (!('encrypted' in data) || data.encrypted == false || (
                data.body in ['[Encrypted message]', '[Encrypted image]', '[Encrypted voice note]'] &&
@@ -389,6 +394,35 @@ service cloud.firestore {
         newA.size() <= 10 &&
         newA.diff(oldA).affectedKeys().hasOnly([uid]) &&
         (!(uid in newA) || (newA[uid] is timestamp && newA[uid] <= request.time))
+      );
+    }
+
+    function isMemberUnreadIncrementValid(oldU, newU, mUid) {
+      return !(mUid in newU.diff(oldU).affectedKeys()) || (
+        newU[mUid] is int &&
+        newU[mUid] >= 0 &&
+        newU[mUid] == ((mUid in oldU && oldU[mUid] is int) ? oldU[mUid] : 0) + 1
+      );
+    }
+
+    function isValidUnreadCountsMutation(uid) {
+      let oldU = ('unreadCounts' in existing()) ? existing().unreadCounts : {};
+      let newU = ('unreadCounts' in incoming()) ? incoming().unreadCounts : {};
+      let changed = newU.diff(oldU).affectedKeys();
+      return !('unreadCounts' in incoming().diff(existing()).affectedKeys()) || (
+        newU is map &&
+        newU.size() <= 10 && (
+          (changed.hasOnly([uid]) && (!(uid in newU) || (newU[uid] is int && newU[uid] == 0))) ||
+          (incoming().lastMessageSenderId == uid &&
+           'updatedAt' in incoming().diff(existing()).affectedKeys() &&
+           changed.hasOnly(existing().memberUids) &&
+           !(uid in changed) && (
+             existing().memberUids.size() != 2 ||
+             (existing().memberUids[0] == uid
+               ? isMemberUnreadIncrementValid(oldU, newU, existing().memberUids[1])
+               : isMemberUnreadIncrementValid(oldU, newU, existing().memberUids[0]))
+           ))
+        )
       );
     }
 
@@ -521,6 +555,20 @@ service cloud.firestore {
                          incoming().keys().hasOnly(['userId', 'token', 'platform', 'updatedAt']) &&
                          isValidFcmToken(incoming());
         allow delete: if isOwner(userId) && isValidId(tokenId);
+      }
+
+      // Lightweight foreground presence heartbeat (deleted when app moves to background)
+      match /presence/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && docId == 'status';
+        allow list: if false;
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(userId) &&
+                                 docId == 'status' &&
+                                 incoming().userId == request.auth.uid &&
+                                 incoming().keys().hasAll(['userId', 'onlineAt']) &&
+                                 incoming().keys().hasOnly(['userId', 'onlineAt']) &&
+                                 isValidServerTs(incoming().onlineAt);
+        allow delete: if isOwner(userId) && isValidId(userId) && docId == 'status';
       }
 
       // Owner-only saved Moments
@@ -706,8 +754,14 @@ service cloud.firestore {
       // --- Individual Archive Consent Requests ---
       match /archiveRequests/{contributorId} {
         allow get: if isSignedIn() && isValidId(contributorId) && (
-          existing().momentOwnerId == request.auth.uid ||
-          existing().contributorId == request.auth.uid
+          (resource == null && momentExists(momentId) && (
+            getMoment(momentId).ownerId == request.auth.uid ||
+            contributorId == request.auth.uid
+          )) ||
+          (resource != null && (
+            existing().momentOwnerId == request.auth.uid ||
+            existing().contributorId == request.auth.uid
+          ))
         );
         allow list: if isSignedIn() && (
           existing().momentOwnerId == request.auth.uid ||
@@ -855,7 +909,7 @@ service cloud.firestore {
                        request.auth.uid in incoming().memberUids &&
                        (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                        incoming().keys().hasAll(['memberUids', 'title', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'conversationKind', 'encrypted', 'originMomentId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['memberUids', 'memberNames', 'title', 'lastMessagePreview', 'lastMessageSenderId', 'unreadCounts', 'conversationKind', 'encrypted', 'originMomentId', 'createdAt', 'updatedAt']) &&
                        isValidConversation(incoming());
 
       allow update: if isSignedIn() &&
@@ -865,8 +919,9 @@ service cloud.firestore {
                        incoming().memberUids == existing().memberUids &&
                        incoming().createdAt == existing().createdAt &&
                        (!('encrypted' in existing()) || existing().encrypted == false || incoming().encrypted == true) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'encrypted', 'activeMembers', 'updatedAt']) &&
-                       isValidActiveMembersMutation(request.auth.uid);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageSenderId', 'unreadCounts', 'title', 'encrypted', 'activeMembers', 'updatedAt']) &&
+                       isValidActiveMembersMutation(request.auth.uid) &&
+                       isValidUnreadCountsMutation(request.auth.uid);
 
       // Messages with parent-conversation OR denormalized memberUids guard so descending pagination needs no composite index
       match /messages/{messageId} {
@@ -884,7 +939,7 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          (incoming().memberUids.size() != 2 || isNotBlocked(incoming().memberUids[0], incoming().memberUids[1])) &&
                          incoming().keys().hasAll(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'createdAt']) &&
-                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'reactions', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'mediaId', 'mediaKind', 'mediaMimeType', 'mediaDurationMs', 'mediaWidth', 'mediaHeight', 'encrypted', 'encryptionProtocol', 'senderDeviceId', 'senderSigningKeyFp', 'cipherEnvelopes', 'signature', 'clientMessageId', 'createdAt']) &&
+                         incoming().keys().hasOnly(['conversationId', 'senderId', 'senderName', 'body', 'memberUids', 'readByUids', 'reactions', 'messageType', 'sharedMomentId', 'sharedMomentTitle', 'sharedMomentType', 'sharedMomentVisibility', 'sharedRipple', 'mediaId', 'mediaKind', 'mediaMimeType', 'mediaDurationMs', 'mediaWidth', 'mediaHeight', 'encrypted', 'encryptionProtocol', 'senderDeviceId', 'senderSigningKeyFp', 'cipherEnvelopes', 'signature', 'replyToMessageId', 'replyToSenderName', 'replyToPreview', 'clientMessageId', 'createdAt']) &&
                          isValidMessage(incoming());
 
         allow update: if isSignedIn() &&

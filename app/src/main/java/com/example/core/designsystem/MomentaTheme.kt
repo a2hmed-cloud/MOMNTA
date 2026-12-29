@@ -20,29 +20,31 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 
 val LatinDisplayFontFamily = FontFamily(
-    Font(R.font.playfair_display, FontWeight.Normal),
-    Font(R.font.playfair_display, FontWeight.Medium),
-    Font(R.font.playfair_display, FontWeight.SemiBold),
-    Font(R.font.playfair_display, FontWeight.Bold)
+    Font(R.font.dm_sans, FontWeight.Normal),
+    Font(R.font.dm_sans, FontWeight.Medium),
+    Font(R.font.dm_sans, FontWeight.SemiBold),
+    Font(R.font.dm_sans, FontWeight.Bold)
 )
 
 val LatinBodyFontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans, FontWeight.Bold)
+    Font(R.font.inter, FontWeight.Normal),
+    Font(R.font.inter, FontWeight.Medium),
+    Font(R.font.inter, FontWeight.SemiBold),
+    Font(R.font.inter, FontWeight.Bold)
 )
 
 val ArabicDisplayFontFamily = FontFamily(
-    Font(R.font.amiri, FontWeight.Normal),
-    Font(R.font.amiri, FontWeight.Bold)
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold)
 )
 
 val ArabicBodyFontFamily = FontFamily(
-    Font(R.font.cairo, FontWeight.Normal),
-    Font(R.font.cairo, FontWeight.Medium),
-    Font(R.font.cairo, FontWeight.SemiBold),
-    Font(R.font.cairo, FontWeight.Bold)
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Normal),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Medium),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.SemiBold),
+    Font(R.font.ibm_plex_sans_arabic, FontWeight.Bold)
 )
 
 val LocalIsArabic = compositionLocalOf { false }
@@ -50,37 +52,41 @@ val LocalIsArabic = compositionLocalOf { false }
 fun momentaTypography(isArabic: Boolean): Typography {
     val display = if (isArabic) ArabicDisplayFontFamily else LatinDisplayFontFamily
     val body = if (isArabic) ArabicBodyFontFamily else LatinBodyFontFamily
+    val tightTrack = if (isArabic) 0.sp else (-0.4).sp
+    val subtleTrack = if (isArabic) 0.sp else (-0.2).sp
     return Typography(
         displayLarge = TextStyle(
             fontFamily = display,
-            fontWeight = FontWeight.Normal,
-            fontSize = 40.sp,
-            lineHeight = 46.sp,
-            letterSpacing = (-0.5).sp
+            fontWeight = FontWeight.Bold,
+            fontSize = 34.sp,
+            lineHeight = 42.sp,
+            letterSpacing = tightTrack
         ),
         headlineLarge = TextStyle(
             fontFamily = display,
-            fontWeight = FontWeight.Normal,
-            fontSize = 30.sp,
-            lineHeight = 36.sp,
-            letterSpacing = (-0.25).sp
+            fontWeight = FontWeight.Bold,
+            fontSize = 26.sp,
+            lineHeight = 34.sp,
+            letterSpacing = tightTrack
         ),
         headlineMedium = TextStyle(
             fontFamily = display,
-            fontWeight = FontWeight.Medium,
-            fontSize = 24.sp,
-            lineHeight = 30.sp
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 22.sp,
+            lineHeight = 29.sp,
+            letterSpacing = subtleTrack
         ),
         headlineSmall = TextStyle(
             fontFamily = display,
-            fontWeight = FontWeight.Medium,
-            fontSize = 20.sp,
-            lineHeight = 26.sp
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 18.sp,
+            lineHeight = 25.sp,
+            letterSpacing = subtleTrack
         ),
         titleLarge = TextStyle(
             fontFamily = display,
             fontWeight = FontWeight.SemiBold,
-            fontSize = 18.sp,
+            fontSize = 17.sp,
             lineHeight = 24.sp
         ),
         titleMedium = TextStyle(
@@ -88,20 +94,19 @@ fun momentaTypography(isArabic: Boolean): Typography {
             fontWeight = FontWeight.SemiBold,
             fontSize = 15.sp,
             lineHeight = 21.sp,
-            letterSpacing = 0.1.sp
+            letterSpacing = if (isArabic) 0.sp else 0.05.sp
         ),
         titleSmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
-            lineHeight = 18.sp,
-            letterSpacing = 0.15.sp
+            fontSize = 13.5.sp,
+            lineHeight = 19.sp
         ),
         bodyLarge = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Normal,
             fontSize = 15.sp,
-            lineHeight = 23.sp
+            lineHeight = 22.sp
         ),
         bodyMedium = TextStyle(
             fontFamily = body,
@@ -112,30 +117,28 @@ fun momentaTypography(isArabic: Boolean): Typography {
         bodySmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Normal,
-            fontSize = 12.sp,
-            lineHeight = 17.sp,
-            letterSpacing = 0.1.sp
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp
         ),
         labelLarge = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.SemiBold,
             fontSize = 14.sp,
-            lineHeight = 18.sp,
-            letterSpacing = 0.2.sp
+            lineHeight = 18.sp
         ),
         labelMedium = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Medium,
             fontSize = 12.sp,
             lineHeight = 16.sp,
-            letterSpacing = 0.35.sp
+            letterSpacing = if (isArabic) 0.sp else 0.1.sp
         ),
         labelSmall = TextStyle(
             fontFamily = body,
             fontWeight = FontWeight.Medium,
             fontSize = 11.sp,
             lineHeight = 14.sp,
-            letterSpacing = 0.45.sp
+            letterSpacing = if (isArabic) 0.sp else 0.15.sp
         )
     )
 }

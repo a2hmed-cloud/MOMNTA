@@ -485,4 +485,108 @@ class ChatPerfProfileAndConnectionsTest {
 
         ActiveChatTracker.setAppForeground(false)
     }
+
+    @Test
+    fun `chat appearance enums and app icon options resolve safely`() {
+        assertEquals(
+            com.example.core.preferences.ChatBubbleShape.WAVE,
+            com.example.core.preferences.ChatBubbleShape.fromCode("wave")
+        )
+        assertEquals(
+            com.example.core.preferences.ChatBubbleShape.CLASSIC,
+            com.example.core.preferences.ChatBubbleShape.fromCode("unknown")
+        )
+        assertEquals(
+            com.example.core.preferences.ChatBubbleTheme.EMERALD,
+            com.example.core.preferences.ChatBubbleTheme.fromCode("EMERALD")
+        )
+        assertEquals(
+            com.example.core.preferences.ChatWallpaperPreset.STARLIGHT,
+            com.example.core.preferences.ChatWallpaperPreset.fromCode("STARLIGHT")
+        )
+        assertEquals(
+            com.example.core.preferences.AppIconOption.EMERALD,
+            com.example.core.preferences.AppIconOption.fromCode("emerald")
+        )
+        assertEquals(5, com.example.core.preferences.AppIconOption.entries.size)
+    }
+
+    @Test
+    fun `conversationScreen reply action shows banner and dispatches onSendReplyMessage`() {
+        val dmConv = Conversation(
+            id = "dm_reply",
+            memberUids = listOf("u1", "u2"),
+            memberNames = listOf("Nadia", "Karim"),
+            title = "Karim",
+            conversationKind = "DIRECT"
+        )
+        val original = ChatMessage(
+            id = "m_orig",
+            conversationId = "dm_reply",
+            senderId = "u2",
+            senderName = "Karim",
+            body = "Meet at 8pm?",
+            memberUids = listOf("u1", "u2")
+        )
+        val sentReplies = mutableListOf<Pair<String, String>>()
+
+        composeTestRule.setContent {
+            ProvideMomentaLocale(language = AppLanguage.EN) {
+                MomentaTheme(isArabic = false, darkTheme = true) {
+                    ConversationScreen(
+                        isArabic = false,
+                        currentUserId = "u1",
+                        conversation = dmConv,
+                        messages = listOf(original),
+                        onBack = {},
+                        onSendMessage = {},
+                        onSendReplyMessage = { text, target ->
+                            sentReplies.add(text to target.id)
+                        }
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("chat_msg_m_orig").performClick()
+        composeTestRule.onNodeWithTag("chat_reply_action_m_orig").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("chat_reply_banner").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("message_input").performTextInput("Sounds great!")
+        composeTestRule.onNodeWithTag("send_message_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(listOf("Sounds great!" to "m_orig"), sentReplies)
+        composeTestRule.onNodeWithTag("chat_reply_banner").assertDoesNotExist()
+    }
+
+    @Test
+    fun `settingsScreen renders selectable app icons and invokes callback`() {
+        var pickedIcon: com.example.core.preferences.AppIconOption? = null
+        composeTestRule.setContent {
+            ProvideMomentaLocale(language = AppLanguage.EN) {
+                MomentaTheme(isArabic = false, darkTheme = true) {
+                    com.example.ui.screens.SettingsScreen(
+                        isArabic = false,
+                        currentLanguage = AppLanguage.EN,
+                        languageMode = com.example.core.common.AppLanguageMode.EN,
+                        themeMode = com.example.core.designsystem.ThemeMode.DARK,
+                        profile = null,
+                        privateInfo = null,
+                        onBack = {},
+                        onLanguageModeChange = {},
+                        onThemeModeChange = {},
+                        selectedAppIcon = com.example.core.preferences.AppIconOption.OBSIDIAN,
+                        onAppIconChange = { pickedIcon = it },
+                        onSaveProfile = { _, _, _, _, _ -> },
+                        onSavePrivacy = { _, _, _ -> },
+                        onSignOut = {}
+                    )
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_app_icon_emerald").assertIsDisplayed().performClick()
+        assertEquals(com.example.core.preferences.AppIconOption.EMERALD, pickedIcon)
+    }
 }

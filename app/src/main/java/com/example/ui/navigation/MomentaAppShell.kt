@@ -50,12 +50,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -90,12 +94,16 @@ import com.example.ui.screens.PulseScreen
 import com.example.ui.screens.RippleExplorationScreen
 import com.example.ui.screens.RippleViewMode
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.components.InAppBannerPayload
+import com.example.ui.components.InAppNotificationBanner
+import com.example.ui.components.selectInAppBannerCandidate
 import com.example.ui.screens.UpdateReadyBanner
 import com.example.ui.screens.UserProfileScreen
 import com.example.ui.screens.launchSafeIntent
 import com.example.ui.state.MomentDetailViewModel
 import com.example.ui.state.MomentaViewModel
 import com.example.ui.state.UiState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 object NavRoutes {
@@ -184,9 +192,14 @@ fun MomentaAppShell(
     val notificationsPageSize by vm.notificationsPageSize.collectAsStateWithLifecycle()
     val directoryPageSize by vm.directoryPageSize.collectAsStateWithLifecycle()
     val messagePageSizes by vm.messagePageSizes.collectAsStateWithLifecycle()
+    val chatAppearance by vm.chatAppearance.collectAsStateWithLifecycle()
+    val chatOrganization by vm.chatOrganization.collectAsStateWithLifecycle()
+    val chatPreviews by vm.chatPreviews.collectAsStateWithLifecycle()
+    val selectedAppIcon by vm.selectedAppIcon.collectAsStateWithLifecycle()
     val updateState by container.updateManager.uiState.collectAsStateWithLifecycle()
     val notifPrompted by container.preferences.notifPermissionPrompted.collectAsStateWithLifecycle(initialValue = true)
     val appContext = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val notifScope = rememberCoroutineScope()
     val startupNotifPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -203,7 +216,79 @@ fun MomentaAppShell(
         val mine = (myMomentsState as? UiState.Success)?.data.orEmpty()
         (pub + mine).distinctBy { it.id }
     }
-    val unreadMessagesTotal = remember(conversations) { conversations.sumOf { it.unreadCount } }
+    val unreadMessagesTotal = remember(conversations, currentUserId) {
+        conversations.sumOf { it.unreadCountFor(currentUserId) }
+    }
+    val sessionStartedAtMs = remember(currentUserId) { System.currentTimeMillis() }
+    val seenBannerNotifIds = remember(currentUserId) { mutableSetOf<String>() }
+    var activeBannerPayload by remember(currentUserId) { mutableStateOf<InAppBannerPayload?>(null) }
+    var requestedConnectionsTab by remember { mutableStateOf<Int?>(null) }
+
+    // Lightweight foreground presence heartbeat so senders skip external FCM pushes when user is online in app.
+    androidx.compose.runtime.DisposableEffect(currentUserId, lifecycleOwner) {
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            vm.setAppOnlinePresence(true)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START,
+                Lifecycle.Event.ON_RESUME -> vm.setAppOnlinePresence(true)
+                Lifecycle.Event.ON_STOP -> vm.setAppOnlinePresence(false)
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            vm.setAppOnlinePresence(false)
+        }
+    }
+
+    LaunchedEffect(currentUserId) {
+        while (true) {
+            delay(75_000L)
+            if (com.example.core.firebase.ActiveChatTracker.isAppInForeground()) {
+                vm.setAppOnlinePresence(true)
+            }
+        }
+    }
+
+    // Trigger in-app top popup banner ONLY for newly arriving MESSAGE (outside active chat) & CONNECTION_REQUEST.
+    LaunchedEffect(visibleNotifications, conversations, chatOrganization, chatPreviews) {
+        val candidate = selectInAppBannerCandidate(
+            notifications = visibleNotifications,
+            seenIds = seenBannerNotifIds,
+            sessionStartedAtMs = sessionStartedAtMs,
+            activeConversationId = com.example.core.firebase.ActiveChatTracker.getActiveConversationId(),
+            appInForeground = com.example.core.firebase.ActiveChatTracker.isAppInForeground()
+        ) ?: return@LaunchedEffect
+
+        seenBannerNotifIds.add(candidate.id)
+        val isMsg = candidate.kind == "MESSAGE"
+        val targetConv = if (isMsg) conversations.firstOrNull { it.id == candidate.targetId } else null
+        val displayTitle = when {
+            isMsg && targetConv != null -> chatOrganization.resolveDisplayTitle(targetConv, currentUserId)
+            candidate.actorName.isNotBlank() ->
+                chatOrganization.customNicknameForKey(candidate.actorId) ?: candidate.actorName
+            else -> candidate.title.ifBlank { if (isArabic) "إشعار جديد" else "New notification" }
+        }
+        val resolvedPreview = if (isMsg) chatPreviews[candidate.targetId] else null
+        val displayBody = when {
+            isMsg && resolvedPreview != null && resolvedPreview.messageId == candidate.messageId && resolvedPreview.text.isNotBlank() ->
+                resolvedPreview.text
+            isMsg && candidate.encrypted == true ->
+                if (isArabic) "رسالة جديدة" else "New encrypted message"
+            isMsg && candidate.body.isNotBlank() -> candidate.body
+            candidate.kind == "CONNECTION_REQUEST" ->
+                if (isArabic) "أرسل لك طلب تواصل جديد." else "Sent you a connection request."
+            else -> candidate.body
+        }
+        activeBannerPayload = InAppBannerPayload(
+            notification = candidate,
+            title = displayTitle,
+            body = displayBody
+        )
+    }
 
     LaunchedEffect(feedback) {
         val msg = feedback
@@ -276,6 +361,7 @@ fun MomentaAppShell(
 
     val showChrome = currentRoute in TOP_DESTINATIONS.map { it.route }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val windowClass = MomentaWindowClass.fromWidth(maxWidth)
         val useRail = windowClass != MomentaWindowClass.COMPACT
@@ -544,6 +630,7 @@ fun MomentaAppShell(
                                     onRetrySplitMessage = { conv, failed -> vm.retryMessage(conv, failed) },
                                     onShareMomentInSplit = { conv, m, note -> vm.shareMomentInConversation(conv, m, note) },
                                     onMarkSplitRead = vm::markMessagesRead,
+                                    onClearSplitUnread = vm::clearConversationUnread,
                                     onLoadPeerVerification = vm::loadPeerVerification,
                                     onMarkPeerVerified = vm::markPeerVerified,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
@@ -561,7 +648,24 @@ fun MomentaAppShell(
                                     onToggleSplitReaction = { msgId, emoji ->
                                         splitConversationId?.let { vm.toggleMessageReaction(it, msgId, emoji) }
                                     },
-                                    onSplitPresenceChanged = vm::setConversationPresence
+                                    onSplitPresenceChanged = vm::setConversationPresence,
+                                    onSendSplitReplyMessage = { conv, text, reply ->
+                                        vm.sendMessage(conv, text, replyTo = reply)
+                                    },
+                                    chatAppearance = chatAppearance,
+                                    onBubbleShapeChange = vm::setChatBubbleShape,
+                                    onBubbleThemeChange = vm::setChatBubbleTheme,
+                                    onWallpaperPresetChange = vm::setChatWallpaperPreset,
+                                    chatOrganization = chatOrganization,
+                                    chatPreviews = chatPreviews,
+                                    onEnsurePreviewsLoaded = vm::ensureChatPreviewsLoaded,
+                                    onAddChatCategory = vm::addChatCategory,
+                                    onRenameChatCategory = vm::renameChatCategory,
+                                    onDeleteChatCategory = vm::deleteChatCategory,
+                                    onAssignConversationCategory = vm::assignConversationCategory,
+                                    onSaveCustomNickname = vm::setCustomNickname,
+                                    initialTab = requestedConnectionsTab,
+                                    onInitialTabConsumed = { requestedConnectionsTab = null }
                                 )
                             }
 
@@ -851,7 +955,16 @@ fun MomentaAppShell(
                                     wallpaperPath = convWallpaperPath,
                                     onSetWallpaper = { path -> vm.setChatWallpaper(convId, path) },
                                     onToggleReaction = { msgId, emoji -> vm.toggleMessageReaction(convId, msgId, emoji) },
-                                    onPresenceChanged = vm::setConversationPresence
+                                    onPresenceChanged = vm::setConversationPresence,
+                                    onSendReplyMessage = { text, reply ->
+                                        if (conversation != null) vm.sendMessage(conversation, text, replyTo = reply)
+                                    },
+                                    appearance = chatAppearance,
+                                    onBubbleShapeChange = vm::setChatBubbleShape,
+                                    onBubbleThemeChange = vm::setChatBubbleTheme,
+                                    onWallpaperPresetChange = vm::setChatWallpaperPreset,
+                                    displayTitleOverride = conversation?.let { chatOrganization.customNicknameFor(it, currentUserId) },
+                                    onClearUnread = { if (conversation != null) vm.clearConversationUnread(conversation) }
                                 )
                             }
 
@@ -907,6 +1020,8 @@ fun MomentaAppShell(
                                         onThemeModeChange(mode)
                                         vm.setThemeMode(mode)
                                     },
+                                    selectedAppIcon = selectedAppIcon,
+                                    onAppIconChange = { option -> vm.setAppIcon(appContext, option) },
                                     onSaveProfile = vm::updateProfile,
                                     onSavePrivacy = vm::updatePrivacy,
                                     onOpenNotificationPrefs = { navController.navigate(NavRoutes.NOTIFICATION_PREFS) },
@@ -927,6 +1042,29 @@ fun MomentaAppShell(
                 }
             }
         }
+    }
+
+    InAppNotificationBanner(
+        payload = activeBannerPayload,
+        isArabic = isArabic,
+        onOpen = { notif ->
+            vm.markNotificationRead(notif.id)
+            when {
+                notif.kind == "MESSAGE" && notif.targetId.isNotBlank() ->
+                    navigateToConversationSafely(navController, notif.targetId)
+                notif.kind == "CONNECTION_REQUEST" -> {
+                    requestedConnectionsTab = 1
+                    navController.navigate(NavRoutes.CONNECTIONS) {
+                        popUpTo(NavRoutes.PULSE) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                }
+            }
+        },
+        onDismiss = { activeBannerPayload = null },
+        modifier = Modifier.align(Alignment.TopCenter)
+    )
     }
 }
 

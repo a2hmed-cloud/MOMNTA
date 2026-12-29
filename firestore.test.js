@@ -361,6 +361,17 @@ test("Individual Archive Consent Lock: owner & moderator CANNOT override contrib
       updatedAt: pastDate(3000),
     })
   );
+  // Owner and contributor can safely check existence of missing archiveRequests doc; others cannot.
+  await assertSucceeds(
+    aliceDb.collection("moments").doc("m1").collection("archiveRequests").doc(BOB).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("moments").doc("m1").collection("archiveRequests").doc(BOB).get()
+  );
+  await assertFails(
+    charlieDb.collection("moments").doc("m1").collection("archiveRequests").doc(BOB).get()
+  );
+
   await assertSucceeds(
     aliceDb.collection("moments").doc("m1").collection("archiveRequests").doc(BOB).set({
       momentId: "m1",
@@ -576,6 +587,55 @@ test("Connections & Conversations: isolated to memberUids and independent of mom
     aliceDb.collection("conversations").doc("conv1").update({
       activeMembers: {},
     })
+  );
+
+  // Per-user unreadCounts: sender increments peer by +1, recipient resets own count to 0
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv1").update({
+      lastMessageSenderId: ALICE,
+      [`unreadCounts.${BOB}`]: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("conv1").update({
+      lastMessageSenderId: ALICE,
+      [`unreadCounts.${BOB}`]: 5,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("conv1").update({
+      [`unreadCounts.${BOB}`]: 0,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("conversations").doc("conv1").update({
+      [`unreadCounts.${BOB}`]: 0,
+    })
+  );
+
+  // User foreground online presence: owner-only write/delete, signed-in get, list forbidden
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("presence").doc("status").set({
+      userId: ALICE,
+      onlineAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(ALICE).collection("presence").doc("status").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("presence").doc("status").set({
+      userId: ALICE,
+      onlineAt: pastDate(200),
+    })
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE).collection("presence").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE).collection("presence").doc("status").delete()
   );
 
   // Notification with messageId + encrypted flag allowed from sender to recipient

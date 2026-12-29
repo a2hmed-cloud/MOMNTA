@@ -77,6 +77,13 @@ class MomentaMessagingService : FirebaseMessagingService() {
 
         Log.d(TAG, "FCM received kind=$kind channel=$channelId hasConv=${targetConversationId.isNotBlank()}")
 
+        if (ActiveChatTracker.isAppInForeground() &&
+            (kind == "MESSAGE" || kind == "CONNECTION_REQUEST")
+        ) {
+            Log.d(TAG, "Suppressing external tray notification while app is in foreground (kind=$kind)")
+            return
+        }
+
         if (kind == "MESSAGE" && targetConversationId.isNotBlank() &&
             ActiveChatTracker.shouldSuppressMessageNotification(targetConversationId)
         ) {

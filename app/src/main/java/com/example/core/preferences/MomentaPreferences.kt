@@ -161,6 +161,65 @@ class MomentaPreferences(private val context: Context) {
         }
     }
 
+    private val keyAppIcon = stringPreferencesKey("selected_app_icon")
+    private val keyChatBubbleShape = stringPreferencesKey("chat_bubble_shape")
+    private val keyChatBubbleTheme = stringPreferencesKey("chat_bubble_theme")
+    private val keyChatWallpaperPreset = stringPreferencesKey("chat_wallpaper_preset")
+
+    val selectedAppIcon: Flow<AppIconOption> = context.momentaPrefs.data.map { prefs ->
+        AppIconOption.fromCode(prefs[keyAppIcon])
+    }
+
+    suspend fun setSelectedAppIcon(option: AppIconOption) {
+        context.momentaPrefs.edit { prefs ->
+            prefs[keyAppIcon] = option.code
+        }
+    }
+
+    val chatAppearance: Flow<ChatAppearanceSettings> = context.momentaPrefs.data.map { prefs ->
+        ChatAppearanceSettings(
+            bubbleShape = ChatBubbleShape.fromCode(prefs[keyChatBubbleShape]),
+            bubbleTheme = ChatBubbleTheme.fromCode(prefs[keyChatBubbleTheme]),
+            wallpaperPreset = ChatWallpaperPreset.fromCode(prefs[keyChatWallpaperPreset])
+        )
+    }
+
+    suspend fun setChatBubbleShape(shape: ChatBubbleShape) {
+        context.momentaPrefs.edit { it[keyChatBubbleShape] = shape.code }
+    }
+
+    suspend fun setChatBubbleTheme(theme: ChatBubbleTheme) {
+        context.momentaPrefs.edit { it[keyChatBubbleTheme] = theme.code }
+    }
+
+    suspend fun setChatWallpaperPreset(preset: ChatWallpaperPreset) {
+        context.momentaPrefs.edit { it[keyChatWallpaperPreset] = preset.code }
+    }
+
+    private fun chatOrgKey(userId: String) =
+        stringPreferencesKey("chat_org_json_${sanitizePrefKey(userId)}")
+
+    fun observeChatOrganization(userId: String): Flow<ChatOrganizationState> {
+        if (userId.isBlank()) return kotlinx.coroutines.flow.flowOf(ChatOrganizationState())
+        val key = chatOrgKey(userId)
+        return context.momentaPrefs.data.map { prefs ->
+            ChatOrganizationState.fromJsonString(prefs[key])
+        }
+    }
+
+    suspend fun updateChatOrganization(
+        userId: String,
+        transform: (ChatOrganizationState) -> ChatOrganizationState
+    ) {
+        if (userId.isBlank()) return
+        val key = chatOrgKey(userId)
+        context.momentaPrefs.edit { prefs ->
+            val current = ChatOrganizationState.fromJsonString(prefs[key])
+            val next = transform(current)
+            prefs[key] = next.toJsonString()
+        }
+    }
+
     private fun sanitizePrefKey(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
 }

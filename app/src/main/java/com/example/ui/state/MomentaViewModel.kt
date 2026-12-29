@@ -18,6 +18,9 @@ import com.example.domain.model.AppNotification
 import android.graphics.Bitmap
 import android.net.Uri
 import com.example.core.crypto.ChatMediaCrypto
+import com.example.core.preferences.ChatCategory
+import com.example.core.preferences.ChatOrganizationState
+import com.example.core.preferences.ResolvedChatPreview
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
@@ -77,6 +80,11 @@ class MomentaViewModel(
     /** Transient local queue of SENDING / FAILED chat messages keyed by conversationId for safe retry. */
     private val _pendingChatMessages = MutableStateFlow<Map<String, List<ChatMessage>>>(emptyMap())
     val pendingChatMessages: StateFlow<Map<String, List<ChatMessage>>> = _pendingChatMessages.asStateFlow()
+
+    /** Ephemeral in-memory map of decrypted latest message previews keyed by conversationId. */
+    private val _chatPreviews = MutableStateFlow<Map<String, ResolvedChatPreview>>(emptyMap())
+    val chatPreviews: StateFlow<Map<String, ResolvedChatPreview>> = _chatPreviews.asStateFlow()
+    private val inFlightPreviewKeys = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     private val _publicMomentsPageSize = MutableStateFlow(12L)
     val publicMomentsPageSize: StateFlow<Long> = _publicMomentsPageSize.asStateFlow()
@@ -571,7 +579,12 @@ class MomentaViewModel(
         }
     }
 
-    fun sendMessage(conversation: Conversation, body: String, retryClientMessageId: String? = null) {
+    fun sendMessage(
+        conversation: Conversation,
+        body: String,
+        retryClientMessageId: String? = null,
+        replyTo: ChatMessage? = null
+    ) {
         val clean = body.trim()
         if (clean.isEmpty()) return
         val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
@@ -587,6 +600,16 @@ class MomentaViewModel(
             memberUids = conversation.memberUids,
             readByUids = listOf(currentUserId),
             encrypted = conversation.encrypted,
+            replyToMessageId = replyTo?.id.orEmpty(),
+            replyToSenderName = replyTo?.senderName.orEmpty(),
+            replyToPreview = replyTo?.let {
+                when {
+                    it.body.isNotBlank() -> it.body.trim().replace("\n", " ").take(120)
+                    it.isAudioMessage -> "Voice note"
+                    it.isImageMessage -> "Photo"
+                    else -> it.sharedMomentTitle.take(120)
+                }
+            }.orEmpty(),
             clientMessageId = clientMsgId,
             createdAt = com.google.firebase.Timestamp.now(),
             deliveryStatus = MessageDeliveryStatus.SENDING
@@ -594,7 +617,7 @@ class MomentaViewModel(
         upsertPendingMessage(conversation.id, pending)
 
         viewModelScope.launch {
-            container.socialRepository.sendMessage(conversation, myName, clean, clientMsgId)
+            container.socialRepository.sendMessage(conversation, myName, clean, clientMsgId, replyTo = replyTo)
                 .onSuccess {
                     removePendingMessage(conversation.id, clientMsgId)
                 }
@@ -805,6 +828,58 @@ class MomentaViewModel(
         }
     }
 
+    fun clearConversationUnread(conversation: Conversation) {
+        if (conversation.unreadCountFor(currentUserId) <= 0L) return
+        viewModelScope.launch {
+            container.socialRepository.clearConversationUnread(conversation)
+        }
+    }
+
+    fun setAppOnlinePresence(online: Boolean) {
+        if (currentUserId.isBlank()) return
+        viewModelScope.launch {
+            container.socialRepository.setAppOnlinePresence(online)
+        }
+    }
+
+    fun ensureChatPreviewsLoaded(conversations: List<Conversation>) {
+        if (conversations.isEmpty()) return
+        val currentMap = _chatPreviews.value
+        val stale = conversations.take(30).filter { conv ->
+            val updatedAtMs = conv.updatedAt?.toDate()?.time ?: 0L
+            val existing = currentMap[conv.id]
+            val requestKey = "${conv.id}|$updatedAtMs"
+            val needsFetch = existing == null || existing.updatedAtMs < updatedAtMs
+            needsFetch && !inFlightPreviewKeys.contains(requestKey)
+        }
+        if (stale.isEmpty()) return
+        viewModelScope.launch {
+            stale.forEach { conv ->
+                val updatedAtMs = conv.updatedAt?.toDate()?.time ?: 0L
+                val requestKey = "${conv.id}|$updatedAtMs"
+                if (inFlightPreviewKeys.add(requestKey)) {
+                    launch {
+                        try {
+                            val preview = container.socialRepository.fetchLatestChatPreview(conv)
+                            if (preview != null) {
+                                _chatPreviews.update { map ->
+                                    val existing = map[conv.id]
+                                    if (existing != null && existing.updatedAtMs > preview.updatedAtMs) {
+                                        map
+                                    } else {
+                                        map + (conv.id to preview)
+                                    }
+                                }
+                            }
+                        } finally {
+                            inFlightPreviewKeys.remove(requestKey)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun markNotificationRead(notificationId: String) {
         viewModelScope.launch {
             container.profileRepository.markNotificationRead(notificationId)
@@ -855,6 +930,119 @@ class MomentaViewModel(
     fun setChatWallpaper(conversationId: String, filePath: String?) {
         viewModelScope.launch {
             container.preferences.setChatWallpaper(currentUserId, conversationId, filePath)
+        }
+    }
+
+    val chatAppearance: StateFlow<com.example.core.preferences.ChatAppearanceSettings> =
+        container.preferences.chatAppearance.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000L),
+            com.example.core.preferences.ChatAppearanceSettings()
+        )
+
+    fun setChatBubbleShape(shape: com.example.core.preferences.ChatBubbleShape) {
+        viewModelScope.launch { container.preferences.setChatBubbleShape(shape) }
+    }
+
+    fun setChatBubbleTheme(theme: com.example.core.preferences.ChatBubbleTheme) {
+        viewModelScope.launch { container.preferences.setChatBubbleTheme(theme) }
+    }
+
+    fun setChatWallpaperPreset(preset: com.example.core.preferences.ChatWallpaperPreset) {
+        viewModelScope.launch { container.preferences.setChatWallpaperPreset(preset) }
+    }
+
+    val selectedAppIcon: StateFlow<com.example.core.preferences.AppIconOption> =
+        container.preferences.selectedAppIcon.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000L),
+            com.example.core.preferences.AppIconOption.OBSIDIAN
+        )
+
+    fun setAppIcon(context: android.content.Context, option: com.example.core.preferences.AppIconOption) {
+        viewModelScope.launch {
+            val applied = com.example.core.preferences.AppIconManager.applyIcon(context, option)
+            if (applied) {
+                container.preferences.setSelectedAppIcon(option)
+                _feedbackMessage.value = "App icon updated to ${option.labelEn}"
+            } else {
+                _feedbackMessage.value = "Could not switch app icon on this launcher."
+            }
+        }
+    }
+
+    val chatOrganization: StateFlow<ChatOrganizationState> =
+        container.preferences.observeChatOrganization(currentUserId).stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000L),
+            ChatOrganizationState()
+        )
+
+    fun addChatCategory(label: String) {
+        val clean = label.trim().take(ChatOrganizationState.MAX_CATEGORY_LABEL_LEN)
+        if (clean.isEmpty()) return
+        viewModelScope.launch {
+            container.preferences.updateChatOrganization(currentUserId) { state ->
+                if (state.categories.size >= ChatOrganizationState.MAX_CATEGORIES ||
+                    state.categories.any { it.label.equals(clean, ignoreCase = true) }
+                ) {
+                    state
+                } else {
+                    val id = "cat_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+                    state.copy(categories = state.categories + ChatCategory(id = id, label = clean))
+                }
+            }
+        }
+    }
+
+    fun renameChatCategory(categoryId: String, newLabel: String) {
+        val clean = newLabel.trim().take(ChatOrganizationState.MAX_CATEGORY_LABEL_LEN)
+        if (categoryId.isBlank() || clean.isEmpty()) return
+        viewModelScope.launch {
+            container.preferences.updateChatOrganization(currentUserId) { state ->
+                state.copy(
+                    categories = state.categories.map { if (it.id == categoryId) it.copy(label = clean) else it }
+                )
+            }
+        }
+    }
+
+    fun deleteChatCategory(categoryId: String) {
+        if (categoryId.isBlank()) return
+        viewModelScope.launch {
+            container.preferences.updateChatOrganization(currentUserId) { state ->
+                state.copy(
+                    categories = state.categories.filterNot { it.id == categoryId },
+                    conversationCategories = state.conversationCategories.filterValues { it != categoryId }
+                )
+            }
+        }
+    }
+
+    fun assignConversationCategory(conversationId: String, categoryId: String?) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            container.preferences.updateChatOrganization(currentUserId) { state ->
+                val updated = state.conversationCategories.toMutableMap()
+                if (categoryId.isNullOrBlank() || state.categories.none { it.id == categoryId }) {
+                    updated.remove(conversationId)
+                } else {
+                    updated[conversationId] = categoryId
+                }
+                state.copy(conversationCategories = updated)
+            }
+        }
+    }
+
+    fun setCustomNickname(key: String, nickname: String?) {
+        if (key.isBlank()) return
+        val clean = nickname?.trim()?.take(ChatOrganizationState.MAX_NICKNAME_LEN).orEmpty()
+        viewModelScope.launch {
+            container.preferences.updateChatOrganization(currentUserId) { state ->
+                val updated = state.nicknames.toMutableMap()
+                if (clean.isEmpty()) updated.remove(key) else updated[key] = clean
+                state.copy(nicknames = updated)
+            }
         }
     }
 

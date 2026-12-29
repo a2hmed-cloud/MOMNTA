@@ -338,12 +338,14 @@ class MomentDetailViewModel(
             container.momentRepository.respondToArchiveConsent(momentId, myContributionIds, decision)
                 .onSuccess {
                     _feedback.value = if (decision == ArchiveConsentState.APPROVED) {
-                        "Consent recorded: Approved for archive"
+                        "تم حفظ قرارك: موافق على الأرشفة / Approved for archive"
                     } else {
-                        "Consent recorded: Excluded from archive"
+                        "تم حفظ قرارك: مستبعد من الأرشفة / Excluded from archive"
                     }
                 }
-                .onFailure { _feedback.value = it.localizedMessage ?: "Could not save consent choice." }
+                .onFailure {
+                    _feedback.value = it.localizedMessage ?: "Could not save consent choice."
+                }
         }
     }
 

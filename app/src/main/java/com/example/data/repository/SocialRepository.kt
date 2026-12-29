@@ -24,6 +24,8 @@ import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentVisibility
 import com.example.core.preferences.MomentaPreferences
+import com.example.core.preferences.ResolvedChatPreview
+import com.example.core.preferences.sortConversationsByRecent
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
@@ -258,8 +260,9 @@ class SocialRepository(
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snap ->
-                    snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.updatedAt?.toDate()?.time ?: 0L }
+                    sortConversationsByRecent(
+                        snap.toObjects(Conversation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    )
                 }
                 .catch { error ->
                     if (error.isPureCancellation()) throw error
@@ -311,6 +314,45 @@ class SocialRepository(
             val raw = snap.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 ?: return null
             decryptMessageIfNeeded(raw, uid)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Lazily fetches and decrypts only the single latest message (limit 1) for a conversation
+     * to populate rich previews on the outside chat list without disk caching.
+     */
+    suspend fun fetchLatestChatPreview(conversation: Conversation): ResolvedChatPreview? = withContext(Dispatchers.Default) {
+        val uid = auth.currentUser?.uid ?: return@withContext null
+        if (conversation.id.isBlank()) return@withContext null
+        val updatedAtMs = conversation.updatedAt?.toDate()?.time ?: 0L
+        try {
+            val snap = db.collection("conversations").document(conversation.id)
+                .collection("messages")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(1)
+                .get()
+                .await()
+            val doc = snap.documents.firstOrNull() ?: return@withContext null
+            val raw = doc.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: return@withContext null
+            val resolved = decryptMessageIfNeeded(raw, uid)
+            ResolvedChatPreview(
+                conversationId = conversation.id,
+                messageId = resolved.id,
+                updatedAtMs = updatedAtMs,
+                senderId = resolved.senderId,
+                senderName = resolved.senderName,
+                isFromMe = resolved.senderId == uid,
+                messageType = resolved.messageType,
+                mediaKind = resolved.mediaKind,
+                sharedMomentTitle = resolved.sharedMomentTitle,
+                text = resolved.body.trim().replace("\n", " ").take(140),
+                decryptFailed = resolved.decryptError
+            )
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: Exception) {
             null
         }
@@ -491,7 +533,9 @@ class SocialRepository(
                         "createdAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-                MomentaPushDispatcher.dispatchAsync(targetId, notifRef.id)
+                if (!isRecipientActivelyOnline(targetId)) {
+                    MomentaPushDispatcher.dispatchAsync(targetId, notifRef.id)
+                }
             } catch (_: Exception) {
             }
             Result.success(Unit)
@@ -696,7 +740,8 @@ class SocialRepository(
         conversation: Conversation,
         senderName: String,
         body: String,
-        clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}"
+        clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}",
+        replyTo: ChatMessage? = null
     ): Result<String> {
         val path = "conversations/${conversation.id}/messages"
         return try {
@@ -742,57 +787,53 @@ class SocialRepository(
                     senderUid = uid,
                     recipientBundles = recipientBundles
                 )
-                docRef.set(
-                    mapOf(
-                        "conversationId" to conversation.id,
-                        "senderId" to uid,
-                        "senderName" to safeSender,
-                        "body" to MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER,
-                        "memberUids" to conversation.memberUids,
-                        "readByUids" to listOf(uid),
-                        "messageType" to "TEXT",
-                        "encrypted" to true,
-                        "encryptionProtocol" to envelope.protocol,
-                        "senderDeviceId" to envelope.senderDeviceId,
-                        "senderSigningKeyFp" to envelope.senderSigningKeyFp,
-                        "cipherEnvelopes" to envelope.cipherEnvelopes,
-                        "signature" to envelope.signatureBase64,
-                        "clientMessageId" to safeMsgId,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val encryptedPayload = mutableMapOf<String, Any>(
+                    "conversationId" to conversation.id,
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "body" to MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER,
+                    "memberUids" to conversation.memberUids,
+                    "readByUids" to listOf(uid),
+                    "messageType" to "TEXT",
+                    "encrypted" to true,
+                    "encryptionProtocol" to envelope.protocol,
+                    "senderDeviceId" to envelope.senderDeviceId,
+                    "senderSigningKeyFp" to envelope.senderSigningKeyFp,
+                    "cipherEnvelopes" to envelope.cipherEnvelopes,
+                    "signature" to envelope.signatureBase64,
+                    "clientMessageId" to safeMsgId,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                applyReplyFields(encryptedPayload, replyTo, encrypted = true)
+                docRef.set(encryptedPayload).await()
                 val convUpdate = mutableMapOf<String, Any>(
                     "lastMessagePreview" to "Encrypted message",
                     "encrypted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId, isEncrypted = true)
             } else {
-                docRef.set(
-                    mapOf(
-                        "conversationId" to conversation.id,
-                        "senderId" to uid,
-                        "senderName" to safeSender,
-                        "body" to cleanBody,
-                        "memberUids" to conversation.memberUids,
-                        "readByUids" to listOf(uid),
-                        "messageType" to "TEXT",
-                        "encrypted" to false,
-                        "clientMessageId" to safeMsgId,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val plainPayload = mutableMapOf<String, Any>(
+                    "conversationId" to conversation.id,
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "body" to cleanBody,
+                    "memberUids" to conversation.memberUids,
+                    "readByUids" to listOf(uid),
+                    "messageType" to "TEXT",
+                    "encrypted" to false,
+                    "clientMessageId" to safeMsgId,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                applyReplyFields(plainPayload, replyTo, encrypted = false)
+                docRef.set(plainPayload).await()
                 val convUpdate = mutableMapOf<String, Any>(
                     "lastMessagePreview" to cleanBody.take(160),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, cleanBody.take(100), safeMsgId, isEncrypted = false)
             }
@@ -886,9 +927,7 @@ class SocialRepository(
                     "encrypted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, "Encrypted message", safeMsgId, isEncrypted = true)
             } else {
@@ -899,9 +938,7 @@ class SocialRepository(
                     "lastMessagePreview" to preview.take(160),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, "Shared a Moment", safeMsgId, isEncrypted = false)
             }
@@ -1036,6 +1073,7 @@ class SocialRepository(
         width: Int = 0,
         height: Int = 0,
         clientMessageId: String = "msg_${UUID.randomUUID().toString().replace("-", "").take(24)}",
+        replyTo: ChatMessage? = null,
         onProgress: (Float) -> Unit = {}
     ): Result<String> {
         val path = "conversations/${conversation.id}/media"
@@ -1128,35 +1166,33 @@ class SocialRepository(
                 } else {
                     ChatMediaCrypto.ENCRYPTED_IMAGE_PLACEHOLDER
                 }
-                msgRef.set(
-                    mapOf(
-                        "conversationId" to conversation.id,
-                        "senderId" to uid,
-                        "senderName" to safeSender,
-                        "body" to placeholder,
-                        "memberUids" to conversation.memberUids,
-                        "readByUids" to listOf(uid),
-                        "messageType" to mediaKind,
-                        "mediaId" to safeMediaId,
-                        "mediaKind" to mediaKind,
-                        "encrypted" to true,
-                        "encryptionProtocol" to envelope.protocol,
-                        "senderDeviceId" to envelope.senderDeviceId,
-                        "senderSigningKeyFp" to envelope.senderSigningKeyFp,
-                        "cipherEnvelopes" to envelope.cipherEnvelopes,
-                        "signature" to envelope.signatureBase64,
-                        "clientMessageId" to safeMsgId,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val mediaMsgPayload = mutableMapOf<String, Any>(
+                    "conversationId" to conversation.id,
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "body" to placeholder,
+                    "memberUids" to conversation.memberUids,
+                    "readByUids" to listOf(uid),
+                    "messageType" to mediaKind,
+                    "mediaId" to safeMediaId,
+                    "mediaKind" to mediaKind,
+                    "encrypted" to true,
+                    "encryptionProtocol" to envelope.protocol,
+                    "senderDeviceId" to envelope.senderDeviceId,
+                    "senderSigningKeyFp" to envelope.senderSigningKeyFp,
+                    "cipherEnvelopes" to envelope.cipherEnvelopes,
+                    "signature" to envelope.signatureBase64,
+                    "clientMessageId" to safeMsgId,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                applyReplyFields(mediaMsgPayload, replyTo, encrypted = true)
+                msgRef.set(mediaMsgPayload).await()
                 val convUpdate = mutableMapOf<String, Any>(
                     "lastMessagePreview" to placeholder,
                     "encrypted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, placeholder, safeMsgId, isEncrypted = true)
             } else {
@@ -1183,33 +1219,31 @@ class SocialRepository(
                     mediaKind == ChatMediaCrypto.KIND_AUDIO -> "Voice note"
                     else -> "Photo"
                 }
-                msgRef.set(
-                    mapOf(
-                        "conversationId" to conversation.id,
-                        "senderId" to uid,
-                        "senderName" to safeSender,
-                        "body" to cleanCaption,
-                        "memberUids" to conversation.memberUids,
-                        "readByUids" to listOf(uid),
-                        "messageType" to mediaKind,
-                        "mediaId" to safeMediaId,
-                        "mediaKind" to mediaKind,
-                        "mediaMimeType" to mimeType,
-                        "mediaDurationMs" to durationMs.coerceAtLeast(0L),
-                        "mediaWidth" to width.coerceAtLeast(0),
-                        "mediaHeight" to height.coerceAtLeast(0),
-                        "encrypted" to false,
-                        "clientMessageId" to safeMsgId,
-                        "createdAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                val mediaMsgPayload = mutableMapOf<String, Any>(
+                    "conversationId" to conversation.id,
+                    "senderId" to uid,
+                    "senderName" to safeSender,
+                    "body" to cleanCaption,
+                    "memberUids" to conversation.memberUids,
+                    "readByUids" to listOf(uid),
+                    "messageType" to mediaKind,
+                    "mediaId" to safeMediaId,
+                    "mediaKind" to mediaKind,
+                    "mediaMimeType" to mimeType,
+                    "mediaDurationMs" to durationMs.coerceAtLeast(0L),
+                    "mediaWidth" to width.coerceAtLeast(0),
+                    "mediaHeight" to height.coerceAtLeast(0),
+                    "encrypted" to false,
+                    "clientMessageId" to safeMsgId,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                applyReplyFields(mediaMsgPayload, replyTo, encrypted = false)
+                msgRef.set(mediaMsgPayload).await()
                 val convUpdate = mutableMapOf<String, Any>(
                     "lastMessagePreview" to fallbackPreview,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
-                    convUpdate["activeMembers.$uid"] = FieldValue.serverTimestamp()
-                }
+                applyConversationSendMetadata(convUpdate, conversation, uid)
                 db.collection("conversations").document(conversation.id).update(convUpdate).await()
                 notifyConversationMembers(conversation, uid, safeSender, fallbackPreview, safeMsgId, isEncrypted = false)
             }
@@ -1310,6 +1344,67 @@ class SocialRepository(
         }
     }
 
+    suspend fun clearConversationUnread(conversation: Conversation) {
+        val uid = auth.currentUser?.uid ?: return
+        if (conversation.id.isBlank() || conversation.unreadCountFor(uid) <= 0L) return
+        val safeConvId = sanitizeFirestoreId(conversation.id)
+        try {
+            db.collection("conversations").document(safeConvId)
+                .update("unreadCounts.$uid", 0L)
+                .await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Clear unread count skipped: ${e.javaClass.simpleName}")
+        }
+    }
+
+    suspend fun setAppOnlinePresence(online: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        try {
+            val ref = db.collection("users").document(uid)
+                .collection("presence").document("status")
+            if (online) {
+                ref.set(
+                    mapOf(
+                        "userId" to uid,
+                        "onlineAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.delete().await()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Online presence update skipped: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Checks if recipient is actively online in the app so we can skip redundant external FCM
+     * pushes while still writing the Firestore notification doc for the live in-app banner.
+     * Fails open (returns false) on any error so offline alerts are never lost.
+     */
+    suspend fun isRecipientActivelyOnline(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        return try {
+            val snap = db.collection("users").document(userId)
+                .collection("presence").document("status")
+                .get()
+                .await()
+            if (!snap.exists()) return false
+            Conversation.isTimestampFresh(
+                ts = snap.getTimestamp("onlineAt"),
+                windowMs = Conversation.ONLINE_PRESENCE_WINDOW_MS
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private suspend fun notifyConversationMembers(
         conversation: Conversation,
         senderId: String,
@@ -1349,10 +1444,31 @@ class SocialRepository(
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
-                    MomentaPushDispatcher.dispatchAsync(recipientId, notifId)
+                    if (!isRecipientActivelyOnline(recipientId)) {
+                        MomentaPushDispatcher.dispatchAsync(recipientId, notifId)
+                    }
                 } catch (e: Exception) {
                     Log.w(TAG, "Message notification write failed: ${e.javaClass.simpleName}")
                 }
+            }
+    }
+
+    private fun applyConversationSendMetadata(
+        target: MutableMap<String, Any>,
+        conversation: Conversation,
+        senderId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        target["lastMessageSenderId"] = senderId
+        if (com.example.core.firebase.ActiveChatTracker.shouldSuppressMessageNotification(conversation.id)) {
+            target["activeMembers.$senderId"] = FieldValue.serverTimestamp()
+        }
+        conversation.memberUids
+            .filter { recipientId ->
+                recipientId != senderId && !conversation.isMemberActivelyViewing(recipientId, nowMs)
+            }
+            .forEach { recipientId ->
+                target["unreadCounts.$recipientId"] = FieldValue.increment(1L)
             }
     }
 
@@ -1369,6 +1485,33 @@ class SocialRepository(
                 if (candidate.isNotBlank()) return candidate
             }
             return conversation.title.ifBlank { "Conversation" }
+        }
+        private fun applyReplyFields(
+            target: MutableMap<String, Any>,
+            replyTo: ChatMessage?,
+            encrypted: Boolean
+        ) {
+            if (replyTo == null || replyTo.id.isBlank()) return
+            target["replyToMessageId"] = replyTo.id.trim().take(128)
+            target["replyToSenderName"] = replyTo.senderName.trim().take(60).ifBlank { "Member" }
+            val safePreview = if (encrypted || replyTo.encrypted) {
+                when {
+                    replyTo.isAudioMessage -> ChatMediaCrypto.ENCRYPTED_AUDIO_PLACEHOLDER
+                    replyTo.isImageMessage -> ChatMediaCrypto.ENCRYPTED_IMAGE_PLACEHOLDER
+                    else -> MomentaE2eeProtocol.ENCRYPTED_PREVIEW_PLACEHOLDER
+                }
+            } else {
+                when {
+                    replyTo.body.isNotBlank() -> replyTo.body.trim().replace("\n", " ").take(200)
+                    replyTo.isAudioMessage -> "Voice note"
+                    replyTo.isImageMessage -> "Photo"
+                    replyTo.sharedMomentTitle.isNotBlank() -> replyTo.sharedMomentTitle.take(200)
+                    else -> ""
+                }
+            }
+            if (safePreview.isNotBlank()) {
+                target["replyToPreview"] = safePreview
+            }
         }
     }
 }

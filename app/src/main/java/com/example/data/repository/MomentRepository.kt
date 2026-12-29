@@ -886,17 +886,26 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 )
             ).await()
 
-            contributors.distinctBy { it.first }.forEach { (contributorId, contributorName) ->
+            val safeMomentTitle = moment.title.trim().take(120).ifBlank { "Untitled Moment" }
+            val safeOwnerName = moment.ownerDisplayName.trim().take(60).ifBlank { "Member" }
+            contributors.distinctBy { it.first }.filter { it.first.isNotBlank() }.forEach { (contributorId, contributorName) ->
                 val reqRef = db.collection("moments").document(moment.id)
                     .collection("archiveRequests").document(contributorId)
-                if (!reqRef.get().await().exists()) {
+                val reqSnap = try {
+                    reqRef.get().await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                if (reqSnap == null || !reqSnap.exists()) {
                     reqRef.set(
                         mapOf(
                             "momentId" to moment.id,
-                            "momentTitle" to moment.title.take(120),
+                            "momentTitle" to safeMomentTitle,
                             "momentOwnerId" to uid,
                             "contributorId" to contributorId,
-                            "contributorName" to contributorName.take(60),
+                            "contributorName" to contributorName.trim().take(60).ifBlank { "Member" },
                             "status" to ArchiveConsentState.PENDING.name,
                             "createdAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
@@ -912,16 +921,19 @@ class MomentRepository(private val db: FirebaseFirestore) {
                             mapOf(
                                 "userId" to contributorId,
                                 "actorId" to uid,
-                                "actorName" to moment.ownerDisplayName.take(60),
+                                "actorName" to safeOwnerName,
                                 "kind" to "ARCHIVE_CONSENT",
+                                "category" to "SYSTEM",
                                 "title" to "Archive consent requested",
-                                "body" to "Choose whether your contribution enters the archive for \"${moment.title.take(60)}\".",
+                                "body" to "Choose whether your contribution enters the archive for \"${safeMomentTitle.take(60)}\".",
                                 "targetId" to moment.id,
                                 "read" to false,
                                 "createdAt" to FieldValue.serverTimestamp()
                             )
                         ).await()
                         MomentaPushDispatcher.dispatchAsync(contributorId, notifRef.id)
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                     }
                 }
@@ -931,7 +943,7 @@ class MomentRepository(private val db: FirebaseFirestore) {
                 mapOf(
                     "momentId" to moment.id,
                     "actorId" to uid,
-                    "actorName" to moment.ownerDisplayName.take(60),
+                    "actorName" to safeOwnerName,
                     "eventType" to "CLOSING",
                     "summary" to "Initiated closing and requested individual archive consent",
                     "createdAt" to FieldValue.serverTimestamp()
@@ -956,10 +968,29 @@ class MomentRepository(private val db: FirebaseFirestore) {
         decision: ArchiveConsentState
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val path = "moments/$momentId/archiveRequests/$uid"
+        val safeMomentId = momentId.trim()
+        val path = "moments/$safeMomentId/archiveRequests/$uid"
         return try {
-            val reqRef = db.collection("moments").document(momentId).collection("archiveRequests").document(uid)
-            if (reqRef.get().await().exists()) {
+            require(safeMomentId.isNotBlank()) { "Invalid Moment ID." }
+            val momentRef = db.collection("moments").document(safeMomentId)
+            val momentSnap = momentRef.get().await()
+            if (momentSnap.exists() && momentSnap.getString("lifecycle") == MomentLifecycle.ARCHIVED.name) {
+                return Result.failure(IllegalStateException("This Moment is already archived and read-only."))
+            }
+
+            val targetContribIds = buildSet {
+                contributionIds.filter { it.isNotBlank() }.forEach { add(it.trim()) }
+                // Fallback query ensures all of this contributor's entries are updated even if paginated.
+                val ownContribs = momentRef.collection("contributions")
+                    .whereEqualTo("authorId", uid)
+                    .get()
+                    .await()
+                ownContribs.documents.forEach { add(it.id) }
+            }
+
+            val reqRef = momentRef.collection("archiveRequests").document(uid)
+            val reqSnap = reqRef.get().await()
+            if (reqSnap.exists()) {
                 reqRef.update(
                     mapOf(
                         "status" to decision.name,
@@ -967,14 +998,18 @@ class MomentRepository(private val db: FirebaseFirestore) {
                     )
                 ).await()
             }
-            contributionIds.forEach { cid ->
-                db.collection("moments").document(momentId).collection("contributions").document(cid)
-                    .update(
+            if (targetContribIds.isNotEmpty()) {
+                val batch = db.batch()
+                targetContribIds.forEach { cid ->
+                    batch.update(
+                        momentRef.collection("contributions").document(cid),
                         mapOf(
                             "archiveConsent" to decision.name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    ).await()
+                    )
+                }
+                batch.commit().await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
