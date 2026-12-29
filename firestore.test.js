@@ -561,6 +561,23 @@ test("Connections & Conversations: isolated to memberUids and independent of mom
     })
   );
 
+  // Per-user activeMembers presence: member can update/clear only their own UID
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv1").update({
+      [`activeMembers.${ALICE}`]: pastDate(1000),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("conversations").doc("conv1").update({
+      [`activeMembers.${BOB}`]: pastDate(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("conversations").doc("conv1").update({
+      activeMembers: {},
+    })
+  );
+
   // Notification with messageId + encrypted flag allowed from sender to recipient
   await assertSucceeds(
     aliceDb.collection("users").doc(BOB).collection("notifications").doc("msg_msg1").set({

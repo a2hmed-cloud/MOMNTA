@@ -308,6 +308,7 @@ service cloud.firestore {
              isOptString(data, 'lastMessagePreview', 200) &&
              (!('conversationKind' in data) || data.conversationKind in ['DIRECT', 'GROUP']) &&
              (!('encrypted' in data) || data.encrypted is bool) &&
+             (!('activeMembers' in data) || (data.activeMembers is map && data.activeMembers.size() <= 10)) &&
              isOptString(data, 'originMomentId', 128) &&
              isValidServerTs(data.createdAt) &&
              isValidServerTs(data.updatedAt);
@@ -377,6 +378,17 @@ service cloud.firestore {
         newR.size() <= 10 &&
         newR.diff(oldR).affectedKeys().hasOnly([uid]) &&
         (!(uid in newR) || (newR[uid] is string && newR[uid].size() >= 1 && newR[uid].size() <= 16))
+      );
+    }
+
+    function isValidActiveMembersMutation(uid) {
+      let oldA = ('activeMembers' in existing()) ? existing().activeMembers : {};
+      let newA = ('activeMembers' in incoming()) ? incoming().activeMembers : {};
+      return !('activeMembers' in incoming().diff(existing()).affectedKeys()) || (
+        newA is map &&
+        newA.size() <= 10 &&
+        newA.diff(oldA).affectedKeys().hasOnly([uid]) &&
+        (!(uid in newA) || (newA[uid] is timestamp && newA[uid] <= request.time))
       );
     }
 
@@ -853,7 +865,8 @@ service cloud.firestore {
                        incoming().memberUids == existing().memberUids &&
                        incoming().createdAt == existing().createdAt &&
                        (!('encrypted' in existing()) || existing().encrypted == false || incoming().encrypted == true) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'encrypted', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'title', 'encrypted', 'activeMembers', 'updatedAt']) &&
+                       isValidActiveMembersMutation(request.auth.uid);
 
       // Messages with parent-conversation OR denormalized memberUids guard so descending pagination needs no composite index
       match /messages/{messageId} {

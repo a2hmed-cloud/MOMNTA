@@ -144,13 +144,20 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        com.example.core.firebase.ActiveChatTracker.setAppForeground(true)
         if (::container.isInitialized) {
             container.updateManager.onAppForegrounded()
         }
     }
 
+    override fun onStop() {
+        com.example.core.firebase.ActiveChatTracker.setAppForeground(false)
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
+        com.example.core.firebase.ActiveChatTracker.setAppForeground(true)
         if (::container.isInitialized) {
             container.updateManager.refreshPermissionSnapshot()
         }

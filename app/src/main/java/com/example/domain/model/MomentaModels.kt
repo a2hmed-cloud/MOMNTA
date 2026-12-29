@@ -343,10 +343,26 @@ data class Conversation(
     val conversationKind: String = "DIRECT",
     val unreadCount: Long = 0L,
     val encrypted: Boolean = false,
+    val activeMembers: Map<String, Timestamp> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val isGroupConversation: Boolean get() = conversationKind == "GROUP" || memberUids.size > 2
+
+    fun isMemberActivelyViewing(
+        uid: String,
+        nowMs: Long = System.currentTimeMillis(),
+        windowMs: Long = ACTIVE_PRESENCE_WINDOW_MS
+    ): Boolean {
+        val ts = activeMembers[uid] ?: return false
+        val ageMs = nowMs - ts.toDate().time
+        return ageMs in -MAX_CLOCK_SKEW_MS..windowMs
+    }
+
+    companion object {
+        const val ACTIVE_PRESENCE_WINDOW_MS = 120_000L
+        private const val MAX_CLOCK_SKEW_MS = 30_000L
+    }
 }
 
 @Keep

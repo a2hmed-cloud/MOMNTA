@@ -560,7 +560,8 @@ fun MomentaAppShell(
                                     },
                                     onToggleSplitReaction = { msgId, emoji ->
                                         splitConversationId?.let { vm.toggleMessageReaction(it, msgId, emoji) }
-                                    }
+                                    },
+                                    onSplitPresenceChanged = vm::setConversationPresence
                                 )
                             }
 
@@ -849,7 +850,8 @@ fun MomentaAppShell(
                                     onLoadMoreMessages = { vm.loadMoreMessages(convId) },
                                     wallpaperPath = convWallpaperPath,
                                     onSetWallpaper = { path -> vm.setChatWallpaper(convId, path) },
-                                    onToggleReaction = { msgId, emoji -> vm.toggleMessageReaction(convId, msgId, emoji) }
+                                    onToggleReaction = { msgId, emoji -> vm.toggleMessageReaction(convId, msgId, emoji) },
+                                    onPresenceChanged = vm::setConversationPresence
                                 )
                             }
 

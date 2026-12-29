@@ -77,6 +77,13 @@ class MomentaMessagingService : FirebaseMessagingService() {
 
         Log.d(TAG, "FCM received kind=$kind channel=$channelId hasConv=${targetConversationId.isNotBlank()}")
 
+        if (kind == "MESSAGE" && targetConversationId.isNotBlank() &&
+            ActiveChatTracker.shouldSuppressMessageNotification(targetConversationId)
+        ) {
+            Log.d(TAG, "Suppressing notification for active foreground conversation")
+            return
+        }
+
         val groupKey = data["groupKey"]?.takeIf { it.isNotBlank() } ?: "momenta_${kind.ifBlank { "general" }}"
         val notifId = if (kind == "MESSAGE" && targetConversationId.isNotBlank()) {
             ("conv_$targetConversationId").hashCode()

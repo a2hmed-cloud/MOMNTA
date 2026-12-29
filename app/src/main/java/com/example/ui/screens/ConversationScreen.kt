@@ -151,7 +151,8 @@ fun ConversationScreen(
     wallpaperPath: String? = null,
     onSetWallpaper: (String?) -> Unit = {},
     onToggleReaction: (String, String) -> Unit = { _, _ -> },
-    onOpenUserProfile: (String) -> Unit = {}
+    onOpenUserProfile: (String) -> Unit = {},
+    onPresenceChanged: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val palette = MomentaColors.current
     val context = LocalContext.current
@@ -181,10 +182,50 @@ fun ConversationScreen(
     val recorderState by audioRecorder.state.collectAsStateWithLifecycle()
     val playbackState by audioPlayer.state.collectAsStateWithLifecycle()
 
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(Unit) {
         onDispose {
             audioRecorder.cancelFireAndForget()
             audioPlayer.stopFireAndForget()
+        }
+    }
+
+    DisposableEffect(conversation?.id, lifecycleOwner) {
+        val convId = conversation?.id?.takeIf { it.isNotBlank() }
+        if (convId == null) {
+            return@DisposableEffect onDispose {}
+        }
+        var markedActive = false
+        fun enterChat() {
+            if (!markedActive) {
+                markedActive = true
+                com.example.core.firebase.ActiveChatTracker.setActiveConversation(convId)
+                com.example.core.firebase.ActiveChatTracker.cancelConversationNotification(context, convId)
+                onPresenceChanged(convId, true)
+            }
+        }
+        fun leaveChat() {
+            if (markedActive) {
+                markedActive = false
+                com.example.core.firebase.ActiveChatTracker.clearActiveConversation(convId)
+                onPresenceChanged(convId, false)
+            }
+        }
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+            enterChat()
+        }
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_RESUME -> enterChat()
+                androidx.lifecycle.Lifecycle.Event.ON_PAUSE,
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> leaveChat()
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            leaveChat()
         }
     }
 

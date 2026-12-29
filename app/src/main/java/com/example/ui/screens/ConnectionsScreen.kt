@@ -117,7 +117,8 @@ fun ConnectionsScreen(
     onLoadMoreSplitMessages: () -> Unit = {},
     splitWallpaperPath: String? = null,
     onSetSplitWallpaper: (String?) -> Unit = {},
-    onToggleSplitReaction: (String, String) -> Unit = { _, _ -> }
+    onToggleSplitReaction: (String, String) -> Unit = { _, _ -> },
+    onSplitPresenceChanged: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
@@ -686,7 +687,8 @@ fun ConnectionsScreen(
                         onLoadMoreMessages = onLoadMoreSplitMessages,
                         wallpaperPath = splitWallpaperPath,
                         onSetWallpaper = onSetSplitWallpaper,
-                        onToggleReaction = onToggleSplitReaction
+                        onToggleReaction = onToggleSplitReaction,
+                        onPresenceChanged = onSplitPresenceChanged
                     )
                 }
             }

@@ -798,6 +798,13 @@ class MomentaViewModel(
         }
     }
 
+    fun setConversationPresence(conversationId: String, active: Boolean) {
+        if (conversationId.isBlank()) return
+        viewModelScope.launch {
+            container.socialRepository.setConversationPresence(conversationId, active)
+        }
+    }
+
     fun markNotificationRead(notificationId: String) {
         viewModelScope.launch {
             container.profileRepository.markNotificationRead(notificationId)

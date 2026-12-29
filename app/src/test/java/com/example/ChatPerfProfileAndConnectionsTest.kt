@@ -11,9 +11,12 @@ import com.example.core.common.AppLanguage
 import com.example.core.common.ProvideMomentaLocale
 import com.example.core.designsystem.MomentCard
 import com.example.core.designsystem.MomentaTheme
+import com.example.core.firebase.ActiveChatTracker
 import com.example.core.media.ChatAudioPlayer
 import com.example.core.media.ChatAudioRecorder
 import com.example.core.media.VoiceRecorderState
+import com.google.firebase.Timestamp
+import java.util.Date
 import com.example.domain.model.AppNotification
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
@@ -28,6 +31,7 @@ import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.NotificationsScreen
 import com.example.ui.screens.UserProfileScreen
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -387,5 +391,98 @@ class ChatPerfProfileAndConnectionsTest {
         composeTestRule.runOnIdle { showNotif.value = true }
         composeTestRule.onNodeWithTag("notif_actor_n1").performClick()
         assertEquals(listOf("u9", "u8"), openedProfiles)
+    }
+
+    @Test
+    fun `activeChatTracker suppresses only active conversation while app is in foreground`() {
+        ActiveChatTracker.setAppForeground(false)
+        ActiveChatTracker.clearActiveConversation(null)
+
+        ActiveChatTracker.setActiveConversation("dm_1")
+        // Backgrounded -> never suppress
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification("dm_1"))
+
+        ActiveChatTracker.setAppForeground(true)
+        assertTrue(ActiveChatTracker.shouldSuppressMessageNotification("dm_1"))
+        assertTrue(ActiveChatTracker.shouldSuppressMessageNotification("  dm_1  "))
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification("dm_2"))
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification(""))
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification(null))
+
+        // Clearing a different conversation must not clear the current active chat
+        ActiveChatTracker.clearActiveConversation("dm_2")
+        assertTrue(ActiveChatTracker.shouldSuppressMessageNotification("dm_1"))
+
+        // Clearing the matching conversation disables suppression
+        ActiveChatTracker.clearActiveConversation("dm_1")
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification("dm_1"))
+
+        ActiveChatTracker.setAppForeground(false)
+    }
+
+    @Test
+    fun `conversation isMemberActivelyViewing enforces presence window and clock skew bounds`() {
+        val nowMs = 1_700_000_000_000L
+        val conversation = Conversation(
+            id = "dm_1",
+            memberUids = listOf("u1", "u2"),
+            activeMembers = mapOf(
+                "fresh" to Timestamp(Date(nowMs - 30_000L)),
+                "expired" to Timestamp(Date(nowMs - 125_000L)),
+                "small_skew" to Timestamp(Date(nowMs + 10_000L)),
+                "huge_skew" to Timestamp(Date(nowMs + 45_000L))
+            )
+        )
+
+        assertTrue(conversation.isMemberActivelyViewing("fresh", nowMs))
+        assertFalse(conversation.isMemberActivelyViewing("expired", nowMs))
+        assertFalse(conversation.isMemberActivelyViewing("missing", nowMs))
+        assertTrue(conversation.isMemberActivelyViewing("small_skew", nowMs))
+        assertFalse(conversation.isMemberActivelyViewing("huge_skew", nowMs))
+    }
+
+    @Test
+    fun `conversationScreen emits presence enter on resume and leave on dispose`() {
+        ActiveChatTracker.setAppForeground(true)
+        ActiveChatTracker.clearActiveConversation(null)
+        val dmConv = Conversation(
+            id = "dm_presence",
+            memberUids = listOf("u1", "u2"),
+            memberNames = listOf("Nadia", "Karim"),
+            title = "Karim",
+            conversationKind = "DIRECT"
+        )
+        val events = mutableListOf<Pair<String, Boolean>>()
+        val showChat = androidx.compose.runtime.mutableStateOf(true)
+
+        composeTestRule.setContent {
+            ProvideMomentaLocale(language = AppLanguage.EN) {
+                MomentaTheme(isArabic = false, darkTheme = true) {
+                    if (showChat.value) {
+                        ConversationScreen(
+                            isArabic = false,
+                            currentUserId = "u1",
+                            conversation = dmConv,
+                            messages = emptyList(),
+                            onBack = {},
+                            onSendMessage = {},
+                            onPresenceChanged = { convId, active ->
+                                events.add(convId to active)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("dm_presence" to true), events)
+        assertTrue(ActiveChatTracker.shouldSuppressMessageNotification("dm_presence"))
+
+        composeTestRule.runOnIdle { showChat.value = false }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("dm_presence" to true, "dm_presence" to false), events)
+        assertFalse(ActiveChatTracker.shouldSuppressMessageNotification("dm_presence"))
+
+        ActiveChatTracker.setAppForeground(false)
     }
 }
