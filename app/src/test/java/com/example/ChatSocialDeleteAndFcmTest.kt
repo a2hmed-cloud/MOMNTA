@@ -271,7 +271,7 @@ class ChatSocialDeleteAndFcmTest {
     }
 
     @Test
-    fun `momentDetailScreen hides delete for non-owner and supports follow and block actions`() {
+    fun `momentDetailScreen hides delete for non-owner and supports connect profile and block actions`() {
         val otherMoment = Moment(
             id = "m_other",
             ownerId = "u2",
@@ -282,7 +282,8 @@ class ChatSocialDeleteAndFcmTest {
             participation = ParticipationPermission.OPEN.name,
             lifecycle = MomentLifecycle.ACTIVE.name
         )
-        var followedTarget = ""
+        var connectedTarget = ""
+        var openedProfileTarget = ""
         var blockedTarget = ""
 
         composeTestRule.setContent {
@@ -310,7 +311,8 @@ class ChatSocialDeleteAndFcmTest {
                             onGenerateArchiveSummary = {},
                             onReport = { _, _ -> },
                             onDeleteMoment = {},
-                            onToggleFollowAuthor = { uid, _ -> followedTarget = uid },
+                            onSendConnectionRequest = { uid, _ -> connectedTarget = uid },
+                            onOpenUserProfile = { uid -> openedProfileTarget = uid },
                             onToggleBlockAuthor = { uid -> blockedTarget = uid }
                         )
                     }
@@ -323,9 +325,14 @@ class ChatSocialDeleteAndFcmTest {
         assertEquals("u2", blockedTarget)
 
         composeTestRule.onNodeWithTag("moment_detail_list")
-            .performScrollToNode(hasTestTag("detail_follow_author_btn"))
-        composeTestRule.onNodeWithTag("detail_follow_author_btn").performClick()
-        assertEquals("u2", followedTarget)
+            .performScrollToNode(hasTestTag("detail_connect_author_btn"))
+        composeTestRule.onNodeWithTag("detail_connect_author_btn").performClick()
+        assertEquals("u2", connectedTarget)
+
+        composeTestRule.onNodeWithTag("moment_detail_list")
+            .performScrollToNode(hasTestTag("detail_author_profile_btn"))
+        composeTestRule.onNodeWithTag("detail_author_profile_btn").performClick()
+        assertEquals("u2", openedProfileTarget)
     }
 
     @Test

@@ -57,7 +57,8 @@ fun NotificationsScreen(
     onBack: () -> Unit,
     onOpenPreferences: () -> Unit = {},
     onMarkAllRead: () -> Unit = {},
-    onOpenNotification: (AppNotification) -> Unit
+    onOpenNotification: (AppNotification) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
     var selectedCategory by remember { mutableStateOf<NotificationCategory?>(null) }
@@ -203,6 +204,14 @@ fun NotificationsScreen(
                                 }
                                 if (n.body.isNotBlank()) {
                                     Text(n.body, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+                                }
+                                if (n.actorId.isNotBlank()) {
+                                    EditorialChip(
+                                        label = n.actorName.ifBlank { if (isArabic) "عرض الملف" else "View profile" },
+                                        accentColor = palette.mutedPurple,
+                                        onClick = { onOpenUserProfile(n.actorId) },
+                                        modifier = Modifier.testTag("notif_actor_${n.id}")
+                                    )
                                 }
                                 if (n.descendantActivity || n.reason.isNotBlank()) {
                                     Surface(

@@ -72,7 +72,8 @@ fun ExploreScreen(
     onOpenMoment: (String) -> Unit,
     onResonate: (Moment) -> Unit,
     onRemix: (Moment) -> Unit,
-    onSave: (Moment) -> Unit
+    onSave: (Moment) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
@@ -205,6 +206,7 @@ fun ExploreScreen(
                                     onResonate = { onResonate(moment) },
                                     onRemix = { onRemix(moment) },
                                     onSave = { onSave(moment) },
+                                    onOpenAuthorProfile = onOpenUserProfile,
                                     onImageClick = {
                                         viewerData = MomentImageViewerData(
                                             imageKey = moment.coverKey,
@@ -243,6 +245,7 @@ fun ExploreScreen(
                                     onResonate = { onResonate(moment) },
                                     onRemix = { onRemix(moment) },
                                     onSave = { onSave(moment) },
+                                    onOpenAuthorProfile = onOpenUserProfile,
                                     onImageClick = {
                                         viewerData = MomentImageViewerData(
                                             imageKey = moment.coverKey,

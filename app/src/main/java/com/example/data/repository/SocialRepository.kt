@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import android.util.Log
+import android.util.LruCache
 import com.example.core.common.sanitizeFirestoreId
 import com.example.core.crypto.ChatMediaCrypto
 import com.example.core.crypto.DecryptResult
@@ -19,7 +20,6 @@ import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
-import com.example.domain.model.FollowEdge
 import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import com.example.domain.model.MomentVisibility
@@ -36,8 +36,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -66,9 +68,19 @@ class SocialRepository(
 
     private val auth = Firebase.auth
     private val peerBundleCache = ConcurrentHashMap<String, E2eeDevicePublicBundle>()
+    private val missingPeerBundleTimestamps = ConcurrentHashMap<String, Long>()
     private val userBundlesCache = ConcurrentHashMap<String, CachedUserBundles>()
     private val publishedBundleSignatures = ConcurrentHashMap<String, String>()
     private val markedReadMessageIds: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+    private val decryptedMessageCache = LruCache<String, ChatMessage>(300)
+    private val chatImageBitmapCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount.coerceAtLeast(1)
+    }
+
+    fun clearDecryptedCache() {
+        decryptedMessageCache.evictAll()
+        chatImageBitmapCache.evictAll()
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw IllegalStateException("Authentication required.")
@@ -117,7 +129,8 @@ class SocialRepository(
         val now = System.currentTimeMillis()
         if (!forceRefresh) {
             userBundlesCache[userId]?.let { cached ->
-                if (now - cached.fetchedAtMs < BUNDLE_CACHE_TTL_MS && cached.bundles.isNotEmpty()) {
+                val ttl = if (cached.bundles.isNotEmpty()) BUNDLE_CACHE_TTL_MS else NEGATIVE_BUNDLE_CACHE_TTL_MS
+                if (now - cached.fetchedAtMs < ttl) {
                     return cached.bundles
                 }
             }
@@ -129,9 +142,11 @@ class SocialRepository(
                 .await()
             val bundles = snap.toObjects(E2eeDevicePublicBundle::class.java)
                 .filter { it.isUsable }
-            if (bundles.isNotEmpty()) {
-                userBundlesCache[userId] = CachedUserBundles(bundles, now)
-                bundles.forEach { peerBundleCache["${userId}_${it.deviceId}"] = it }
+            userBundlesCache[userId] = CachedUserBundles(bundles, now)
+            bundles.forEach {
+                val key = "${userId}_${it.deviceId}"
+                peerBundleCache[key] = it
+                missingPeerBundleTimestamps.remove(key)
             }
             bundles
         } catch (_: Exception) {
@@ -143,6 +158,10 @@ class SocialRepository(
         if (senderUid.isBlank() || senderDeviceId.isBlank()) return null
         val cacheKey = "${senderUid}_${senderDeviceId}"
         peerBundleCache[cacheKey]?.let { return it }
+        val now = System.currentTimeMillis()
+        missingPeerBundleTimestamps[cacheKey]?.let { missedAt ->
+            if (now - missedAt < NEGATIVE_BUNDLE_CACHE_TTL_MS) return null
+        }
         return try {
             val snap = db.collection("users").document(senderUid)
                 .collection("e2eDevices").document(senderDeviceId)
@@ -151,9 +170,13 @@ class SocialRepository(
             val bundle = snap.toObject(E2eeDevicePublicBundle::class.java)?.takeIf { it.isUsable }
             if (bundle != null) {
                 peerBundleCache[cacheKey] = bundle
+                missingPeerBundleTimestamps.remove(cacheKey)
+            } else {
+                missingPeerBundleTimestamps[cacheKey] = now
             }
             bundle
         } catch (_: Exception) {
+            missingPeerBundleTimestamps[cacheKey] = now
             null
         }
     }
@@ -224,29 +247,6 @@ class SocialRepository(
         )
     }
 
-    fun observeFollowing(userId: String): Flow<List<FollowEdge>> = flow {
-        if (userId.isBlank()) {
-            emit(emptyList())
-            return@flow
-        }
-        val path = "follows"
-        emitAll(
-            db.collection("follows")
-                .whereEqualTo("followerId", userId)
-                .snapshots()
-                .map { snap ->
-                    snap.toObjects(FollowEdge::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    if (error.isPureCancellation()) throw error
-                    if (auth.currentUser?.uid == userId) {
-                        handleFirestoreError(error, OperationType.LIST, path)
-                    }
-                    throw error
-                }
-        )
-    }
-
     fun observeConversations(userId: String): Flow<List<Conversation>> = flow {
         if (userId.isBlank()) {
             emit(emptyList())
@@ -288,6 +288,7 @@ class SocialRepository(
                         .sortedBy { it.createdAt?.toDate()?.time ?: 0L }
                     raw.map { msg -> decryptMessageIfNeeded(msg, userId) }
                 }
+                .distinctUntilChanged()
                 .catch { error ->
                     if (error.isPureCancellation()) throw error
                     if (auth.currentUser?.uid == userId) {
@@ -296,7 +297,7 @@ class SocialRepository(
                     throw error
                 }
         )
-    }
+    }.flowOn(Dispatchers.Default)
 
     suspend fun fetchAndDecryptMessageOnce(conversationId: String, messageId: String): ChatMessage? {
         val uid = auth.currentUser?.uid ?: return null
@@ -340,6 +341,14 @@ class SocialRepository(
 
     private suspend fun decryptMessageIfNeeded(msg: ChatMessage, currentUserId: String): ChatMessage {
         if (!msg.encrypted) return msg.copy(deliveryStatus = MessageDeliveryStatus.SENT)
+        val cacheKey = "${msg.conversationId}|${msg.id}|${msg.senderDeviceId}|${msg.signature.take(16)}|${msg.body.hashCode()}"
+        decryptedMessageCache.get(cacheKey)?.let { cached ->
+            return cached.copy(
+                readByUids = msg.readByUids,
+                reactions = msg.reactions,
+                deliveryStatus = MessageDeliveryStatus.SENT
+            )
+        }
         val manager = e2eeManager ?: return msg.copy(
             body = "",
             decryptError = true,
@@ -366,7 +375,9 @@ class SocialRepository(
 
         // If verification failed because cached bundle is stale, refresh once from Firestore
         if (result is DecryptResult.VerificationFailed && msg.senderId != currentUserId) {
-            peerBundleCache.remove("${msg.senderId}_${msg.senderDeviceId}")
+            val peerKey = "${msg.senderId}_${msg.senderDeviceId}"
+            peerBundleCache.remove(peerKey)
+            missingPeerBundleTimestamps.remove(peerKey)
             senderBundle = getSenderBundle(msg.senderId, msg.senderDeviceId)
             result = manager.decryptEnvelope(
                 currentUserId = currentUserId,
@@ -378,7 +389,7 @@ class SocialRepository(
             )
         }
 
-        return when (result) {
+        val resolved = when (result) {
             is DecryptResult.Success -> applyDecryptedPayload(msg, result.plaintext, result.keyChangedWarning)
             is DecryptResult.KeyChanged -> applyDecryptedPayload(msg, result.plaintext, true)
             is DecryptResult.MissingSession,
@@ -389,6 +400,10 @@ class SocialRepository(
                 deliveryStatus = MessageDeliveryStatus.SENT
             )
         }
+        if (!resolved.decryptError) {
+            decryptedMessageCache.put(cacheKey, resolved)
+        }
+        return resolved
     }
 
     private fun applyDecryptedPayload(
@@ -435,6 +450,18 @@ class SocialRepository(
             val sorted = listOf(uid, targetId).sorted()
             val edgeId = sanitizeFirestoreId("${sorted[0]}_${sorted[1]}")
             val ref = db.collection("connections").document(edgeId)
+            val existing = runCatching { ref.get().await() }.getOrNull()
+            if (existing != null && existing.exists()) {
+                val status = existing.getString("status").orEmpty()
+                val existingRequester = existing.getString("requesterId").orEmpty()
+                when {
+                    status == "ACCEPTED" -> return Result.success(Unit)
+                    status == "PENDING" && existingRequester == uid -> return Result.success(Unit)
+                    status == "PENDING" && existingRequester != uid -> {
+                        return Result.failure(IllegalStateException("This person already sent you a request. Accept it in Requests."))
+                    }
+                }
+            }
             ref.set(
                 mapOf(
                     "requesterId" to uid,
@@ -542,51 +569,6 @@ class SocialRepository(
         val path = "blocks/$blockId"
         return try {
             db.collection("blocks").document(blockId).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun followUser(
-        followerName: String,
-        targetId: String,
-        targetName: String
-    ): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        if (targetId.isBlank() || targetId == uid) {
-            return Result.failure(IllegalArgumentException("Cannot follow yourself."))
-        }
-        val followId = sanitizeFirestoreId("${uid}_${targetId}")
-        val path = "follows/$followId"
-        return try {
-            db.collection("follows").document(followId).set(
-                mapOf(
-                    "followerId" to uid,
-                    "targetId" to targetId,
-                    "followerName" to followerName.trim().take(60),
-                    "targetName" to targetName.trim().take(60),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun unfollowUser(targetId: String): Result<Unit> {
-        val uid = auth.currentUser?.uid ?: return Result.failure(IllegalStateException("Not signed in"))
-        val followId = sanitizeFirestoreId("${uid}_${targetId}")
-        val path = "follows/$followId"
-        return try {
-            db.collection("follows").document(followId).delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1265,11 +1247,19 @@ class SocialRepository(
     }
 
     suspend fun loadChatMediaBitmap(msg: ChatMessage): Bitmap? {
+        val cacheKey = "${msg.conversationId}|${msg.mediaId.ifBlank { msg.id }}"
+        chatImageBitmapCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
         val bytes = loadChatMediaBytes(msg) ?: return null
         return try {
-            withContext(Dispatchers.Default) {
+            val bitmap = withContext(Dispatchers.Default) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             }
+            if (bitmap != null) {
+                chatImageBitmapCache.put(cacheKey, bitmap)
+            }
+            bitmap
         } catch (_: OutOfMemoryError) {
             null
         }
@@ -1336,6 +1326,7 @@ class SocialRepository(
     companion object {
         private const val TAG = "MomentaSocialRepo"
         private const val BUNDLE_CACHE_TTL_MS = 5 * 60 * 1000L
+        private const val NEGATIVE_BUNDLE_CACHE_TTL_MS = 30 * 1000L
 
         fun resolveConversationTitle(conversation: Conversation, currentUserId: String): String {
             if (conversation.isGroupConversation) return conversation.title.ifBlank { "Group" }

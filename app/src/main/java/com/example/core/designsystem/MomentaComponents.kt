@@ -397,6 +397,7 @@ fun MomentCard(
     onRemix: () -> Unit,
     onSave: () -> Unit,
     onImageClick: (() -> Unit)? = null,
+    onOpenAuthorProfile: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = MomentaColors.current
@@ -511,7 +512,18 @@ fun MomentCard(
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .let { mod ->
+                            if (onOpenAuthorProfile != null && moment.ownerId.isNotBlank()) {
+                                mod
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onOpenAuthorProfile(moment.ownerId) }
+                                    .testTag("moment_author_${moment.id}")
+                            } else mod
+                        }
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -813,6 +825,7 @@ fun TabletMomentCard(
     onRemix: () -> Unit,
     onSave: () -> Unit,
     onImageClick: (() -> Unit)? = null,
+    onOpenAuthorProfile: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = MomentaColors.current
@@ -835,7 +848,18 @@ fun TabletMomentCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .let { mod ->
+                            if (onOpenAuthorProfile != null && moment.ownerId.isNotBlank()) {
+                                mod
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { onOpenAuthorProfile(moment.ownerId) }
+                                    .testTag("tablet_moment_author_${moment.id}")
+                            } else mod
+                        }
+                        .padding(vertical = 2.dp, horizontal = 2.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,

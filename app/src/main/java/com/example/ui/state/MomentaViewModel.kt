@@ -22,7 +22,6 @@ import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
 import com.example.domain.model.Conversation
-import com.example.domain.model.FollowEdge
 import com.example.domain.model.MessageDeliveryStatus
 import com.example.domain.model.Moment
 import java.io.File
@@ -40,6 +39,7 @@ import com.example.domain.notifications.NotificationCategory
 import com.example.domain.notifications.NotificationPreferences
 import com.example.domain.ranking.PulseRankingEngine
 import com.example.domain.ranking.RankedMoment
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -91,6 +92,10 @@ class MomentaViewModel(
 
     private val _messagePageSizes = MutableStateFlow<Map<String, Long>>(emptyMap())
     val messagePageSizes: StateFlow<Map<String, Long>> = _messagePageSizes.asStateFlow()
+
+    private val conversationMessageFlows = object : LinkedHashMap<String, StateFlow<List<ChatMessage>>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, StateFlow<List<ChatMessage>>>?): Boolean = size > 8
+    }
 
     init {
         // Publish this device's PUBLIC E2EE bundle (never private keys) once signed in.
@@ -207,14 +212,6 @@ class MomentaViewModel(
 
     val conversations: StateFlow<List<Conversation>> = container.socialRepository
         .observeConversations(currentUserId)
-        .catch { error ->
-            if (error.isPureCancellation()) throw error
-            emit(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
-
-    val following: StateFlow<List<FollowEdge>> = container.socialRepository
-        .observeFollowing(currentUserId)
         .catch { error ->
             if (error.isPureCancellation()) throw error
             emit(emptyList())
@@ -500,9 +497,14 @@ class MomentaViewModel(
     }
 
     fun sendConnectionRequest(target: UserProfile, note: String = "") {
+        sendConnectionRequest(target.userId, target.displayName, note)
+    }
+
+    fun sendConnectionRequest(targetId: String, targetName: String, note: String = "") {
+        if (targetId.isBlank() || targetId == currentUserId) return
         val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
         viewModelScope.launch {
-            container.socialRepository.sendConnectionRequest(myName, target.userId, target.displayName, note)
+            container.socialRepository.sendConnectionRequest(myName, targetId, targetName.ifBlank { "Member" }, note)
                 .onSuccess { _feedbackMessage.value = "Connection request sent" }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Request failed." }
         }
@@ -536,23 +538,6 @@ class MomentaViewModel(
             container.socialRepository.unblockUser(targetId)
                 .onSuccess { _feedbackMessage.value = "User unblocked" }
                 .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not unblock user." }
-        }
-    }
-
-    fun followUser(targetId: String, targetName: String) {
-        val myName = (profileState.value as? UiState.Success)?.data?.displayName ?: "Member"
-        viewModelScope.launch {
-            container.socialRepository.followUser(myName, targetId, targetName)
-                .onSuccess { _feedbackMessage.value = "Following $targetName" }
-                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not follow user." }
-        }
-    }
-
-    fun unfollowUser(targetId: String) {
-        viewModelScope.launch {
-            container.socialRepository.unfollowUser(targetId)
-                .onSuccess { _feedbackMessage.value = "Unfollowed" }
-                .onFailure { _feedbackMessage.value = it.localizedMessage ?: "Could not unfollow user." }
         }
     }
 
@@ -770,17 +755,21 @@ class MomentaViewModel(
         container.socialRepository.loadChatMediaAudioFile(msg, cacheDir)
 
     private fun upsertPendingMessage(conversationId: String, msg: ChatMessage) {
-        val current = _pendingChatMessages.value.toMutableMap()
-        val list = current[conversationId].orEmpty().filterNot { it.clientMessageId == msg.clientMessageId } + msg
-        current[conversationId] = list
-        _pendingChatMessages.value = current
+        _pendingChatMessages.update { current ->
+            val updated = current.toMutableMap()
+            val list = updated[conversationId].orEmpty().filterNot { it.clientMessageId == msg.clientMessageId } + msg
+            updated[conversationId] = list
+            updated
+        }
     }
 
     private fun removePendingMessage(conversationId: String, clientMessageId: String) {
-        val current = _pendingChatMessages.value.toMutableMap()
-        val remaining = current[conversationId].orEmpty().filterNot { it.clientMessageId == clientMessageId }
-        if (remaining.isEmpty()) current.remove(conversationId) else current[conversationId] = remaining
-        _pendingChatMessages.value = current
+        _pendingChatMessages.update { current ->
+            val updated = current.toMutableMap()
+            val remaining = updated[conversationId].orEmpty().filterNot { it.clientMessageId == clientMessageId }
+            if (remaining.isEmpty()) updated.remove(conversationId) else updated[conversationId] = remaining
+            updated
+        }
     }
 
     fun loadPeerVerification(peerUserId: String, onLoaded: (PeerVerificationInfo?) -> Unit) {
@@ -815,12 +804,35 @@ class MomentaViewModel(
         }
     }
 
-    fun observeMessages(conversationId: String) =
-        _messagePageSizes
-            .map { it[conversationId] ?: 20L }
-            .distinctUntilChanged()
-            .flatMapLatest { limit ->
-                container.socialRepository.observeMessages(conversationId, currentUserId, limit)
+    fun observeMessages(conversationId: String): StateFlow<List<ChatMessage>> =
+        synchronized(conversationMessageFlows) {
+            conversationMessageFlows.getOrPut(conversationId) {
+                _messagePageSizes
+                    .map { it[conversationId] ?: 20L }
+                    .distinctUntilChanged()
+                    .flatMapLatest { limit ->
+                        container.socialRepository.observeMessages(conversationId, currentUserId, limit)
+                    }
+                    .catch { error ->
+                        if (error.isPureCancellation()) throw error
+                        emit(emptyList())
+                    }
+                    .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+            }
+        }
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> =
+        container.profileRepository.observeProfile(userId)
+            .catch { error ->
+                if (error.isPureCancellation()) throw error
+                emit(null)
+            }
+
+    fun observeUserMoments(userId: String, limit: Long = 12L): Flow<List<Moment>> =
+        container.momentRepository.observeUserMoments(userId, currentUserId, limit)
+            .catch { error ->
+                if (error.isPureCancellation()) throw error
+                emit(emptyList())
             }
 
     fun toggleMessageReaction(conversationId: String, messageId: String, emoji: String) {

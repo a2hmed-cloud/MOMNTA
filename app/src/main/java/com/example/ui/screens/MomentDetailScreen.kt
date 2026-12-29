@@ -10,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -91,6 +93,7 @@ import com.example.core.designsystem.visibilityIcon
 import com.example.data.repository.SocialRepository
 import com.example.domain.model.ArchiveConsentState
 import com.example.domain.model.ArchiveRequest
+import com.example.domain.model.ConnectionRelationship
 import com.example.domain.model.Contribution
 import com.example.domain.model.ContributionContentType
 import com.example.domain.model.Conversation
@@ -99,6 +102,7 @@ import com.example.domain.model.MomentEvent
 import com.example.domain.model.MomentLifecycle
 import com.example.domain.model.MomentVisibility
 import com.example.domain.model.ParticipationPermission
+import com.example.domain.model.ResolvedConnectionState
 import com.example.ui.state.UiState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -135,8 +139,11 @@ fun MomentDetailScreen(
     onGenerateArchiveSummary: () -> Unit,
     onReport: (String, String) -> Unit,
     isAuthorBlocked: Boolean = false,
-    isFollowingAuthor: Boolean = false,
-    onToggleFollowAuthor: (String, String) -> Unit = { _, _ -> },
+    authorConnectionState: ResolvedConnectionState = ResolvedConnectionState(ConnectionRelationship.NONE),
+    onSendConnectionRequest: (String, String) -> Unit = { _, _ -> },
+    onAcceptConnection: (String) -> Unit = {},
+    onRemoveConnection: (String) -> Unit = {},
+    onOpenUserProfile: (String) -> Unit = {},
     onToggleBlockAuthor: (String) -> Unit = {},
     onDeleteMoment: ((() -> Unit) -> Unit)? = null,
     hasMoreContributions: Boolean = false,
@@ -376,16 +383,55 @@ fun MomentDetailScreen(
                                 Text(
                                     text = "${moment.ownerDisplayName}${if (moment.ownerPseudonym.isNotBlank()) " · @${moment.ownerPseudonym}" else ""} · ${moment.participationEnum.label(isArabic)}",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = palette.secondaryText,
-                                    modifier = Modifier.weight(1f)
+                                    color = palette.mutedPurple,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .let { mod ->
+                                            if (moment.ownerId.isNotBlank()) {
+                                                mod
+                                                    .minimumInteractiveComponentSize()
+                                                    .clickable { onOpenUserProfile(moment.ownerId) }
+                                                    .testTag("detail_author_profile_btn")
+                                            } else mod
+                                        }
+                                        .padding(vertical = 4.dp)
                                 )
                                 if (!isOwner && moment.ownerId.isNotBlank()) {
+                                    val (labelRes, selected, accent, action) = when (authorConnectionState.relationship) {
+                                        ConnectionRelationship.CONNECTED -> Quad(
+                                            R.string.action_connected,
+                                            true,
+                                            palette.success
+                                        ) { onOpenUserProfile(moment.ownerId) }
+                                        ConnectionRelationship.REQUEST_SENT -> Quad(
+                                            R.string.action_request_sent,
+                                            true,
+                                            palette.neutralAccent
+                                        ) {
+                                            val edgeId = authorConnectionState.edge?.id.orEmpty()
+                                            if (edgeId.isNotBlank()) onRemoveConnection(edgeId)
+                                        }
+                                        ConnectionRelationship.REQUEST_RECEIVED -> Quad(
+                                            R.string.action_accept_connection,
+                                            true,
+                                            palette.mutedPurple
+                                        ) {
+                                            val edgeId = authorConnectionState.edge?.id.orEmpty()
+                                            if (edgeId.isNotBlank()) onAcceptConnection(edgeId)
+                                        }
+                                        else -> Quad(
+                                            R.string.action_connect,
+                                            false,
+                                            palette.mutedPurple
+                                        ) { onSendConnectionRequest(moment.ownerId, moment.ownerDisplayName) }
+                                    }
                                     EditorialChip(
-                                        label = stringResource(if (isFollowingAuthor) R.string.action_following else R.string.action_follow),
-                                        selected = isFollowingAuthor,
-                                        accentColor = palette.neutralAccent,
-                                        onClick = { onToggleFollowAuthor(moment.ownerId, moment.ownerDisplayName) },
-                                        modifier = Modifier.testTag("detail_follow_author_btn")
+                                        label = stringResource(labelRes),
+                                        selected = selected,
+                                        accentColor = accent,
+                                        onClick = action,
+                                        modifier = Modifier.testTag("detail_connect_author_btn")
                                     )
                                 }
                             }
@@ -646,6 +692,7 @@ fun MomentDetailScreen(
                                                 canModify = canModify,
                                                 onEdit = { editingContribution = contrib },
                                                 onDelete = { onDeleteContribution(contrib) },
+                                                onOpenAuthorProfile = onOpenUserProfile,
                                                 onImageClick = {
                                                     viewerData = MomentImageViewerData(
                                                         imageKey = contrib.imageUri,
@@ -674,7 +721,8 @@ fun MomentDetailScreen(
                                             isArabic = isArabic,
                                             onOpenBranch = onOpenOrigin,
                                             onOpenThread = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.THREAD) },
-                                            onOpenMindMap = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.MIND_MAP) }
+                                            onOpenMindMap = { onOpenRippleExplorer(rootId, moment.id, RippleViewMode.MIND_MAP) },
+                                            onOpenAuthorProfile = onOpenUserProfile
                                         )
                                     }
                                 }
@@ -699,8 +747,18 @@ fun MomentDetailScreen(
                                                 Text(
                                                     text = "${ev.actorName}: ${ev.summary}",
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = palette.secondaryText,
-                                                    modifier = Modifier.weight(1f)
+                                                    color = if (ev.actorId.isNotBlank()) palette.mutedPurple else palette.secondaryText,
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .let { mod ->
+                                                            if (ev.actorId.isNotBlank()) {
+                                                                mod
+                                                                    .minimumInteractiveComponentSize()
+                                                                    .clip(RoundedCornerShape(6.dp))
+                                                                    .clickable { onOpenUserProfile(ev.actorId) }
+                                                                    .testTag("detail_event_actor_${ev.id}")
+                                                            } else mod
+                                                        }
                                                 )
                                                 Spacer(Modifier.width(8.dp))
                                                 Text(
@@ -1224,6 +1282,7 @@ private fun ContributionCard(
     canModify: Boolean = false,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
+    onOpenAuthorProfile: ((String) -> Unit)? = null,
     onImageClick: (() -> Unit)? = null
 ) {
     val palette = MomentaColors.current
@@ -1245,7 +1304,16 @@ private fun ContributionCard(
                 Text(
                     text = contrib.authorName.ifBlank { "Participant" },
                     style = MaterialTheme.typography.labelLarge,
-                    color = palette.primaryText
+                    color = if (contrib.authorId.isNotBlank() && onOpenAuthorProfile != null) palette.mutedPurple else palette.primaryText,
+                    modifier = Modifier.let { mod ->
+                        if (onOpenAuthorProfile != null && contrib.authorId.isNotBlank()) {
+                            mod
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onOpenAuthorProfile(contrib.authorId) }
+                                .testTag("contrib_author_${contrib.id}")
+                        } else mod
+                    }
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -1309,3 +1377,10 @@ private fun ContributionCard(
         }
     }
 }
+
+private data class Quad<A, B, C, D>(
+    val first: A,
+    val second: B,
+    val third: C,
+    val fourth: D
+)

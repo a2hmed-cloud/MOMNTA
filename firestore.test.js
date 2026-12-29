@@ -1030,13 +1030,13 @@ test("E2EE device bundles allow public keys only, reject private keys, enforce c
   );
 });
 
-test("Follows respect blocking and Moment remixCount safely decrements on Ripple deletion", async () => {
+test("Legacy follows deny new creates while preserving owner delete, and remixCount safely decrements", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE).firestore();
   const bobDb = testEnv.authenticatedContext(BOB).firestore();
   const ts = pastDate(5000);
 
-  // Follow create & unfollow delete
-  await assertSucceeds(
+  // New Follow creates are disabled (replaced by mutual /connections)
+  await assertFails(
     aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).set({
       followerId: ALICE,
       targetId: BOB,
@@ -1045,6 +1045,17 @@ test("Follows respect blocking and Moment remixCount safely decrements on Ripple
       createdAt: ts,
     })
   );
+
+  // Legacy follow doc seeded directly can still be deleted only by followerId
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("follows").doc(`${ALICE}_${BOB}`).set({
+      followerId: ALICE,
+      targetId: BOB,
+      followerName: "Alice",
+      targetName: "Bob",
+      createdAt: ts,
+    });
+  });
   await assertFails(
     bobDb.collection("follows").doc(`${ALICE}_${BOB}`).delete()
   );
@@ -1052,7 +1063,7 @@ test("Follows respect blocking and Moment remixCount safely decrements on Ripple
     aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).delete()
   );
 
-  // Blocking prevents follow
+  // Blocking prevents mutual connection request as well
   await assertSucceeds(
     bobDb.collection("blocks").doc(`${BOB}_${ALICE}`).set({
       blockerId: BOB,
@@ -1061,10 +1072,13 @@ test("Follows respect blocking and Moment remixCount safely decrements on Ripple
     })
   );
   await assertFails(
-    aliceDb.collection("follows").doc(`${ALICE}_${BOB}`).set({
-      followerId: ALICE,
+    aliceDb.collection("connections").doc(edgeId(ALICE, BOB)).set({
+      requesterId: ALICE,
       targetId: BOB,
+      memberUids: [ALICE, BOB].sort(),
+      status: "PENDING",
       createdAt: ts,
+      updatedAt: ts,
     })
   );
 

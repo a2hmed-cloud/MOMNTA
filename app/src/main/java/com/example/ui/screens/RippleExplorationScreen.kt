@@ -90,7 +90,8 @@ fun RippleExplorationScreen(
     hasMore: Boolean = false,
     onLoadMore: () -> Unit = {},
     onBack: () -> Unit,
-    onOpenMoment: (String) -> Unit
+    onOpenMoment: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
     var mode by remember { mutableStateOf(initialMode) }
@@ -231,7 +232,8 @@ fun RippleExplorationScreen(
                             onDoubleTapToMap = { id ->
                                 focusedMomentId = id
                                 mode = RippleViewMode.MIND_MAP
-                            }
+                            },
+                            onOpenAuthorProfile = onOpenUserProfile
                         )
                     }
                     if (hasMore) {
@@ -258,7 +260,8 @@ fun RippleExplorationScreen(
                         focusedMomentId = id
                         expandedIds = expandedIds + RippleTreeEngine.findAncestorIds(treeRoot, id) + id
                         mode = RippleViewMode.THREAD
-                    }
+                    },
+                    onOpenUserProfile = onOpenUserProfile
                 )
             }
         }
@@ -273,7 +276,8 @@ fun RippleThreadNodeItem(
     isAncestor: Boolean,
     onToggleExpand: (String) -> Unit,
     onOpen: (String) -> Unit,
-    onDoubleTapToMap: (String) -> Unit
+    onDoubleTapToMap: (String) -> Unit,
+    onOpenAuthorProfile: ((String) -> Unit)? = null
 ) {
     val palette = MomentaColors.current
     val node = row.node
@@ -397,7 +401,16 @@ fun RippleThreadNodeItem(
                             style = MaterialTheme.typography.labelSmall,
                             color = accentColor,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.let { mod ->
+                                if (onOpenAuthorProfile != null && node.moment.ownerId.isNotBlank()) {
+                                    mod
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenAuthorProfile(node.moment.ownerId) }
+                                        .testTag("ripple_node_author_${node.moment.id}")
+                                } else mod
+                            }
                         )
                         if (row.hiddenDescendantsCount > 0) {
                             Surface(
@@ -446,7 +459,8 @@ private fun RippleMindMapCanvas(
     focusedMomentId: String,
     onSelectFocus: (String) -> Unit,
     onOpenMoment: (String) -> Unit,
-    onReturnToThread: (String) -> Unit
+    onReturnToThread: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
     val layout = remember(root) { RippleTreeEngine.computeMindMapLayout(root) }
@@ -641,7 +655,16 @@ private fun RippleMindMapCanvas(
                                 if (isArabic) "الجيل ${focused.depth} · ${focused.moment.ownerDisplayName}" else "Gen ${focused.depth} · ${focused.moment.ownerDisplayName}"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = palette.mutedPurple
+                            color = palette.mutedPurple,
+                            modifier = Modifier.let { mod ->
+                                if (focused.moment.ownerId.isNotBlank()) {
+                                    mod
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenUserProfile(focused.moment.ownerId) }
+                                        .testTag("mind_map_focused_author_btn")
+                                } else mod
+                            }
                         )
                         Text(
                             text = focused.moment.title,

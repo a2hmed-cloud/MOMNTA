@@ -76,6 +76,7 @@ import com.example.core.designsystem.ThemeMode
 import com.example.core.firebase.FcmTokenManager
 import com.example.data.repository.MomentaContainer
 import com.example.domain.model.Moment
+import com.example.domain.model.resolveConnectionRelationship
 import com.example.ui.screens.ConnectionsScreen
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.CreateMomentScreen
@@ -90,6 +91,7 @@ import com.example.ui.screens.RippleExplorationScreen
 import com.example.ui.screens.RippleViewMode
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.UpdateReadyBanner
+import com.example.ui.screens.UserProfileScreen
 import com.example.ui.screens.launchSafeIntent
 import com.example.ui.state.MomentDetailViewModel
 import com.example.ui.state.MomentaViewModel
@@ -102,6 +104,7 @@ object NavRoutes {
     const val CREATE = "create"
     const val CONNECTIONS = "connections"
     const val PROFILE = "profile"
+    const val USER_PROFILE = "user/{userId}"
     const val MOMENT_DETAIL = "moment/{momentId}"
     const val RIPPLE_EXPLORER = "ripples/{rootMomentId}?focusId={focusId}&mode={mode}"
     const val CONVERSATION = "conversation/{conversationId}"
@@ -109,6 +112,7 @@ object NavRoutes {
     const val NOTIFICATION_PREFS = "notification_prefs"
     const val SETTINGS = "settings"
 
+    fun userProfile(userId: String) = "user/$userId"
     fun momentDetail(momentId: String) = "moment/$momentId"
     fun conversation(conversationId: String) = "conversation/$conversationId"
     fun rippleExplorer(
@@ -170,7 +174,6 @@ fun MomentaAppShell(
     val interestSignals by vm.interestSignals.collectAsStateWithLifecycle()
     val connections by vm.connections.collectAsStateWithLifecycle()
     val blocks by vm.blocks.collectAsStateWithLifecycle()
-    val following by vm.following.collectAsStateWithLifecycle()
     val directoryProfiles by vm.directoryProfiles.collectAsStateWithLifecycle()
     val conversations by vm.conversations.collectAsStateWithLifecycle()
     val feedback by vm.feedbackMessage.collectAsStateWithLifecycle()
@@ -253,6 +256,9 @@ fun MomentaAppShell(
     val currentRoute = backStack?.destination?.route
     var pendingRemixOrigin by remember { mutableStateOf<Moment?>(null) }
     var splitConversationId by remember { mutableStateOf<String?>(null) }
+    val openUserProfile: (String) -> Unit = { uid ->
+        navigateToUserProfileSafely(navController, currentUserId, uid)
+    }
 
     LaunchedEffect(pendingDeepLinkTarget) {
         when (val target = pendingDeepLinkTarget) {
@@ -419,6 +425,7 @@ fun MomentaAppShell(
                                         navController.navigate(NavRoutes.CREATE)
                                     },
                                     onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) },
+                                    onOpenUserProfile = openUserProfile,
                                     hasMore = rawPublicCount >= publicPageSize.toInt(),
                                     onLoadMore = vm::loadMorePublicMoments
                                 )
@@ -441,6 +448,7 @@ fun MomentaAppShell(
                                         navController.navigate(NavRoutes.CREATE)
                                     },
                                     onSave = vm::toggleSave,
+                                    onOpenUserProfile = openUserProfile,
                                     hasMore = rawPublicCount >= publicPageSize.toInt(),
                                     onLoadMore = vm::loadMorePublicMoments
                                 )
@@ -497,15 +505,12 @@ fun MomentaAppShell(
                                     currentUserId = currentUserId,
                                     connections = connections,
                                     blocks = blocks,
-                                    following = following,
                                     directoryProfiles = directoryProfiles,
                                     conversations = conversations,
                                     shareableMoments = shareableMoments,
                                     onAcceptRequest = vm::acceptConnection,
                                     onRemoveConnection = vm::removeConnection,
                                     onSendRequest = { vm.sendConnectionRequest(it) },
-                                    onFollowUser = vm::followUser,
-                                    onUnfollowUser = vm::unfollowUser,
                                     onBlockUser = vm::blockUser,
                                     onUnblockUser = vm::unblockUser,
                                     onMessageUser = { otherId, otherName ->
@@ -527,6 +532,7 @@ fun MomentaAppShell(
                                         }
                                     },
                                     onOpenConversation = { convId -> navController.navigate(NavRoutes.conversation(convId)) },
+                                    onOpenUserProfile = openUserProfile,
                                     selectedConversationId = splitConversationId,
                                     selectedConversationMessages = mergedSplitMsgs,
                                     onSelectConversationForSplit = { splitConversationId = it },
@@ -608,9 +614,14 @@ fun MomentaAppShell(
 
                                 val loadedMoment = (detailMomentState as? UiState.Success)?.data
                                 val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
-                                val followedIds = remember(following) { following.map { it.targetId }.toSet() }
                                 val isAuthorBlocked = loadedMoment != null && loadedMoment.ownerId in blockedIds
-                                val isFollowingAuthor = loadedMoment != null && loadedMoment.ownerId in followedIds
+                                val authorConnectionState = remember(currentUserId, loadedMoment?.ownerId, connections) {
+                                    resolveConnectionRelationship(
+                                        currentUserId = currentUserId,
+                                        targetUserId = loadedMoment?.ownerId.orEmpty(),
+                                        connections = connections
+                                    )
+                                }
 
                                 MomentDetailScreen(
                                     isArabic = isArabic,
@@ -659,11 +670,13 @@ fun MomentaAppShell(
                                     onGenerateArchiveSummary = { detailVm.generateArchiveSummary(isArabic) },
                                     onReport = { id, reason -> vm.reportContent("MOMENT", id, reason) },
                                     isAuthorBlocked = isAuthorBlocked,
-                                    isFollowingAuthor = isFollowingAuthor,
-                                    onToggleFollowAuthor = { targetId, targetName ->
-                                        if (targetId in followedIds) vm.unfollowUser(targetId)
-                                        else vm.followUser(targetId, targetName)
+                                    authorConnectionState = authorConnectionState,
+                                    onSendConnectionRequest = { targetId, targetName ->
+                                        vm.sendConnectionRequest(targetId, targetName)
                                     },
+                                    onAcceptConnection = vm::acceptConnection,
+                                    onRemoveConnection = vm::removeConnection,
+                                    onOpenUserProfile = openUserProfile,
                                     onToggleBlockAuthor = { targetId ->
                                         if (targetId in blockedIds) vm.unblockUser(targetId)
                                         else vm.blockUser(targetId)
@@ -715,7 +728,62 @@ fun MomentaAppShell(
                                     hasMore = lineageMoments.size >= pageSize.toInt(),
                                     onLoadMore = lineageVm::loadMoreLineage,
                                     onBack = { navController.popBackStack() },
-                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) }
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onOpenUserProfile = openUserProfile
+                                )
+                            }
+
+                            composable(
+                                route = NavRoutes.USER_PROFILE,
+                                arguments = listOf(navArgument("userId") { type = NavType.StringType })
+                            ) { entry ->
+                                val targetUserId = entry.arguments?.getString("userId").orEmpty()
+                                var userMomentsLimit by remember(targetUserId) { mutableStateOf(12L) }
+                                val targetProfileState by remember(targetUserId) {
+                                    kotlinx.coroutines.flow.flow {
+                                        emit(UiState.Loading)
+                                        vm.observeUserProfile(targetUserId).collect { emit(UiState.Success(it)) }
+                                    }
+                                }.collectAsStateWithLifecycle(initialValue = UiState.Loading)
+                                val targetMoments by remember(targetUserId, userMomentsLimit) {
+                                    vm.observeUserMoments(targetUserId, userMomentsLimit)
+                                }.collectAsStateWithLifecycle(initialValue = emptyList())
+                                val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
+                                val relState = remember(currentUserId, targetUserId, connections) {
+                                    resolveConnectionRelationship(currentUserId, targetUserId, connections)
+                                }
+
+                                val loadedTargetProfile = (targetProfileState as? UiState.Success)?.data
+                                UserProfileScreen(
+                                    isArabic = isArabic,
+                                    targetUserId = targetUserId,
+                                    profile = loadedTargetProfile,
+                                    isLoading = targetProfileState is UiState.Loading,
+                                    connectionState = relState,
+                                    isBlocked = targetUserId in blockedIds,
+                                    moments = targetMoments,
+                                    savedMoments = savedMoments,
+                                    hasMoreMoments = targetMoments.size >= userMomentsLimit.toInt(),
+                                    onLoadMoreMoments = { userMomentsLimit += 12L },
+                                    onBack = { navController.popBackStack() },
+                                    onSendConnectionRequest = { uid, name -> vm.sendConnectionRequest(uid, name) },
+                                    onAcceptConnection = vm::acceptConnection,
+                                    onRemoveConnection = vm::removeConnection,
+                                    onMessageUser = { uid, name ->
+                                        vm.startConversation(uid, name) { convId ->
+                                            navController.navigate(NavRoutes.conversation(convId))
+                                        }
+                                    },
+                                    onBlockUser = vm::blockUser,
+                                    onUnblockUser = vm::unblockUser,
+                                    onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
+                                    onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onResonateMoment = vm::toggleResonate,
+                                    onRemixMoment = { origin ->
+                                        pendingRemixOrigin = origin
+                                        navController.navigate(NavRoutes.CREATE)
+                                    },
+                                    onSaveMoment = vm::toggleSave
                                 )
                             }
 
@@ -761,6 +829,7 @@ fun MomentaAppShell(
                                         if (conversation != null) vm.shareMomentInConversation(conversation, m, note)
                                     },
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
+                                    onOpenUserProfile = openUserProfile,
                                     onMarkRead = { msgs -> vm.markMessagesRead(convId, msgs) },
                                     onLoadPeerVerification = vm::loadPeerVerification,
                                     onMarkPeerVerified = vm::markPeerVerified,
@@ -800,6 +869,7 @@ fun MomentaAppShell(
                                             n.targetId.isNotBlank() -> navController.navigate(NavRoutes.momentDetail(n.targetId))
                                         }
                                     },
+                                    onOpenUserProfile = openUserProfile,
                                     hasMore = rawNotifications.size >= notificationsPageSize.toInt(),
                                     onLoadMore = vm::loadMoreNotifications
                                 )
@@ -886,6 +956,30 @@ private fun navigateToConversationSafely(
     try {
         navController.navigate(NavRoutes.conversation(cleanId)) {
             launchSingleTop = true
+        }
+    } catch (_: IllegalArgumentException) {
+    } catch (_: IllegalStateException) {
+    }
+}
+
+private fun navigateToUserProfileSafely(
+    navController: androidx.navigation.NavController,
+    currentUserId: String,
+    userId: String
+) {
+    val cleanId = userId.trim()
+    if (cleanId.isBlank() || cleanId.contains("/")) return
+    try {
+        if (cleanId == currentUserId) {
+            navController.navigate(NavRoutes.PROFILE) {
+                popUpTo(NavRoutes.PULSE) { saveState = true }
+                launchSingleTop = true
+                restoreState = true
+            }
+        } else {
+            navController.navigate(NavRoutes.userProfile(cleanId)) {
+                launchSingleTop = true
+            }
         }
     } catch (_: IllegalArgumentException) {
     } catch (_: IllegalStateException) {

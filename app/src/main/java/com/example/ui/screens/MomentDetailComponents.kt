@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -25,6 +26,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -253,7 +256,8 @@ fun RippleBranchesSection(
     isArabic: Boolean,
     onOpenBranch: (String) -> Unit,
     onOpenThread: (() -> Unit)? = null,
-    onOpenMindMap: (() -> Unit)? = null
+    onOpenMindMap: (() -> Unit)? = null,
+    onOpenAuthorProfile: ((String) -> Unit)? = null
 ) {
     val palette = MomentaColors.current
     if (branches.isEmpty() && onOpenThread == null && onOpenMindMap == null) return
@@ -309,7 +313,17 @@ fun RippleBranchesSection(
                     Text(
                         text = if (isArabic) "الجيل ${branch.rippleGeneration} · ${branch.ownerDisplayName}" else "Gen ${branch.rippleGeneration} · ${branch.ownerDisplayName}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = palette.mutedPurple
+                        color = palette.mutedPurple,
+                        modifier = Modifier
+                            .let { mod ->
+                                if (onOpenAuthorProfile != null && branch.ownerId.isNotBlank()) {
+                                    mod
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable { onOpenAuthorProfile(branch.ownerId) }
+                                        .testTag("ripple_branch_author_${branch.id}")
+                                } else mod
+                            }
                     )
                     Text(
                         text = branch.title,

@@ -86,6 +86,33 @@ class MomentRepository(private val db: FirebaseFirestore) {
         )
     }
 
+    fun observeUserMoments(ownerId: String, currentUserId: String, limit: Long = 12L): Flow<List<Moment>> {
+        if (ownerId.isBlank()) return flow { emit(emptyList()) }
+        if (ownerId == currentUserId) return observeMyMoments(ownerId, limit)
+        return flow {
+            val path = "moments"
+            val boundedLimit = limit.coerceIn(6L, 100L)
+            emitAll(
+                db.collection("moments")
+                    .whereEqualTo("ownerId", ownerId)
+                    .whereEqualTo("visibility", MomentVisibility.PUBLIC.name)
+                    .limit(boundedLimit)
+                    .snapshots()
+                    .map { snap ->
+                        snap.toObjects(Moment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            .sortedByDescending { it.createdAt?.toDate()?.time ?: 0L }
+                    }
+                    .catch { error ->
+                        if (error.isPureCancellation()) throw error
+                        if (auth.currentUser?.uid != null) {
+                            handleFirestoreError(error, OperationType.LIST, path)
+                        }
+                        emit(emptyList())
+                    }
+            )
+        }
+    }
+
     fun observeMoment(momentId: String): Flow<Moment?> = flow {
         if (momentId.isBlank()) {
             emit(null)

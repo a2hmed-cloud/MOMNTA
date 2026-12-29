@@ -136,8 +136,14 @@
     <string name="chat_attach_image">ابعت صورة</string>
     <string name="chat_record_voice">سجّل رسالة صوتية</string>
     <string name="chat_blocked_banner">إنت عامل حظر للشخص ده. فك الحظر عشان تكمّل الكلام.</string>
-    <string name="action_follow">متابعة</string>
-    <string name="action_following">متابعه</string>
+    <string name="action_connect">تواصل</string>
+    <string name="action_request_sent">اتبعَت الطلب</string>
+    <string name="action_accept_connection">اقبل التواصل</string>
+    <string name="action_connected">مرتبطين</string>
+    <string name="action_remove_connection">شيل الرابط</string>
+    <string name="profile_unavailable">الحساب ده مش متاح دلوقتي.</string>
+    <string name="profile_blocked_hint">إنت عامل حظر للشخص ده. فك الحظر عشان تشوف لحظاته أو تكلمه.</string>
+    <string name="profile_message_action">ابعت رسالة</string>
     <string name="action_block_user">حظر المستخدم</string>
     <string name="action_unblock_user">فك الحظر</string>
     <string name="action_delete_moment">احذف اللحظة</string>

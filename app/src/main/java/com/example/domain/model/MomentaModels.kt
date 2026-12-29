@@ -271,6 +271,11 @@ data class BlockRecord(
     @ServerTimestamp val createdAt: Timestamp? = null
 )
 
+/**
+ * Legacy read-only model retained solely so existing Firestore data stays non-destructive.
+ * All active social features use [ConnectionEdge] exclusively.
+ */
+@Deprecated("Replaced by ConnectionEdge")
 @Keep
 @IgnoreExtraProperties
 data class FollowEdge(
@@ -281,6 +286,44 @@ data class FollowEdge(
     val targetName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
 )
+
+enum class ConnectionRelationship {
+    SELF,
+    NONE,
+    REQUEST_SENT,
+    REQUEST_RECEIVED,
+    CONNECTED
+}
+
+data class ResolvedConnectionState(
+    val relationship: ConnectionRelationship,
+    val edge: ConnectionEdge? = null
+)
+
+fun resolveConnectionRelationship(
+    currentUserId: String,
+    targetUserId: String,
+    connections: List<ConnectionEdge>
+): ResolvedConnectionState {
+    if (currentUserId.isBlank() || targetUserId.isBlank()) {
+        return ResolvedConnectionState(ConnectionRelationship.NONE, null)
+    }
+    if (currentUserId == targetUserId) {
+        return ResolvedConnectionState(ConnectionRelationship.SELF, null)
+    }
+    val edge = connections.firstOrNull { e ->
+        (e.requesterId == currentUserId && e.targetId == targetUserId) ||
+            (e.requesterId == targetUserId && e.targetId == currentUserId) ||
+            (currentUserId in e.memberUids && targetUserId in e.memberUids)
+    } ?: return ResolvedConnectionState(ConnectionRelationship.NONE, null)
+
+    return when {
+        edge.status == "ACCEPTED" -> ResolvedConnectionState(ConnectionRelationship.CONNECTED, edge)
+        edge.requesterId == currentUserId -> ResolvedConnectionState(ConnectionRelationship.REQUEST_SENT, edge)
+        edge.targetId == currentUserId -> ResolvedConnectionState(ConnectionRelationship.REQUEST_RECEIVED, edge)
+        else -> ResolvedConnectionState(ConnectionRelationship.NONE, edge)
+    }
+}
 
 enum class MessageDeliveryStatus {
     SENDING,

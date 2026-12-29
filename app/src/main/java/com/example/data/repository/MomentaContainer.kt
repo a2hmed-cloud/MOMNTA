@@ -7,6 +7,8 @@ import com.example.core.crypto.MomentaE2eeManager
 import com.example.core.preferences.MomentaPreferences
 import com.example.core.update.MomentaUpdateManager
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.PersistentCacheSettings
 
 /**
  * Manual typed dependency container (AppContainer pattern).
@@ -16,7 +18,18 @@ class MomentaContainer(context: Context) {
     private val appContext = context.applicationContext
 
     val firestore: FirebaseFirestore by lazy {
-        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id))
+        FirebaseFirestore.getInstance(appContext.getString(R.string.firestore_database_id)).also { db ->
+            runCatching {
+                val settings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(
+                        PersistentCacheSettings.newBuilder()
+                            .setSizeBytes(50L * 1024L * 1024L)
+                            .build()
+                    )
+                    .build()
+                db.firestoreSettings = settings
+            }
+        }
     }
 
     val preferences: MomentaPreferences by lazy { MomentaPreferences(appContext) }

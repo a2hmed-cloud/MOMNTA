@@ -136,8 +136,14 @@
     <string name="chat_attach_image">Attach photo</string>
     <string name="chat_record_voice">Record voice note</string>
     <string name="chat_blocked_banner">You blocked this user. Unblock to continue messaging.</string>
-    <string name="action_follow">Follow</string>
-    <string name="action_following">Following</string>
+    <string name="action_connect">Connect</string>
+    <string name="action_request_sent">Request Sent</string>
+    <string name="action_accept_connection">Accept Connection</string>
+    <string name="action_connected">Connected</string>
+    <string name="action_remove_connection">Remove Connection</string>
+    <string name="profile_unavailable">This profile is unavailable.</string>
+    <string name="profile_blocked_hint">You blocked this user. Unblock to view their living Moments or message them.</string>
+    <string name="profile_message_action">Message</string>
     <string name="action_block_user">Block user</string>
     <string name="action_unblock_user">Unblock user</string>
     <string name="action_delete_moment">Delete Moment</string>

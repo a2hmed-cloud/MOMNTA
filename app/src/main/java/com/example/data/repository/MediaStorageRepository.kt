@@ -291,7 +291,9 @@ class MediaStorageRepository(
             }
             onProgress(0.55f)
 
-            val base64Data = Base64.encodeToString(compressed.bytes, Base64.NO_WRAP)
+            val base64Data = withContext(Dispatchers.Default) {
+                Base64.encodeToString(compressed.bytes, Base64.NO_WRAP)
+            }
             if (base64Data.length > 700_000) {
                 throw StorageUploadException(
                     reason = StorageUploadFailureReason.INVALID_IMAGE,
@@ -320,9 +322,11 @@ class MediaStorageRepository(
             docRef.set(payload).await()
 
             val fsUri = buildFirestoreMediaUri(safeMomentId, mediaId)
-            // Warm in-memory LRU cache best-effort so the newly posted image renders immediately
+            // Warm in-memory LRU cache best-effort off the Main Thread so the newly posted image renders immediately
             try {
-                BitmapFactory.decodeByteArray(compressed.bytes, 0, compressed.bytes.size)?.let { bmp ->
+                withContext(Dispatchers.Default) {
+                    BitmapFactory.decodeByteArray(compressed.bytes, 0, compressed.bytes.size)
+                }?.let { bmp ->
                     memoryCache.put(fsUri, bmp)
                 }
             } catch (_: OutOfMemoryError) {

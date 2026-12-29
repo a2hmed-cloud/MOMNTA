@@ -808,7 +808,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(blockId) && existing().blockerId == request.auth.uid;
     }
 
-    // --- /follows/{followId} ---
+    // --- /follows/{followId} (DEPRECATED — replaced by mutual /connections; legacy data preserved) ---
     match /follows/{followId} {
       allow get: if isSignedIn() && isValidId(followId) && (
         existing().followerId == request.auth.uid || existing().targetId == request.auth.uid
@@ -816,14 +816,7 @@ service cloud.firestore {
       allow list: if isSignedIn() && (
         existing().followerId == request.auth.uid || existing().targetId == request.auth.uid
       );
-      allow create: if isSignedIn() &&
-                       isValidId(followId) &&
-                       followId == incoming().followerId + '_' + incoming().targetId &&
-                       incoming().followerId == request.auth.uid &&
-                       isNotBlocked(incoming().followerId, incoming().targetId) &&
-                       incoming().keys().hasAll(['followerId', 'targetId', 'createdAt']) &&
-                       incoming().keys().hasOnly(['followerId', 'targetId', 'followerName', 'targetName', 'createdAt']) &&
-                       isValidFollow(incoming());
+      allow create: if false;
       allow update: if false;
       allow delete: if isSignedIn() && isValidId(followId) && existing().followerId == request.auth.uid;
     }

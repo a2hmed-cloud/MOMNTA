@@ -74,7 +74,8 @@ fun PulseScreen(
     onRemix: (Moment) -> Unit,
     onSave: (Moment) -> Unit,
     onCreateMoment: () -> Unit,
-    onOpenNotifications: () -> Unit
+    onOpenNotifications: () -> Unit,
+    onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
     val windowClass = LocalMomentaWindowClass.current
@@ -228,6 +229,7 @@ fun PulseScreen(
                                     onResonate = { onResonate(m) },
                                     onRemix = { onRemix(m) },
                                     onSave = { onSave(m) },
+                                    onOpenAuthorProfile = onOpenUserProfile,
                                     onImageClick = {
                                         viewerData = MomentImageViewerData(
                                             imageKey = m.coverKey,
@@ -278,6 +280,7 @@ fun PulseScreen(
                                     onResonate = { onResonate(m) },
                                     onRemix = { onRemix(m) },
                                     onSave = { onSave(m) },
+                                    onOpenAuthorProfile = onOpenUserProfile,
                                     onImageClick = {
                                         viewerData = MomentImageViewerData(
                                             imageKey = m.coverKey,

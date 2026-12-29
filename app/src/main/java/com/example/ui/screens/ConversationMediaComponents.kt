@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -58,8 +57,6 @@ import com.example.core.designsystem.MomentaColors
 import com.example.core.media.AudioPlaybackState
 import com.example.core.media.RecordedAudioDraft
 import com.example.domain.model.ChatMessage
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.io.File
 
 internal fun formatAudioDuration(ms: Long): String {
@@ -100,17 +97,6 @@ internal fun ChatImageBubble(
             message.localMediaUri.isNotBlank() -> {
                 val parsed = remember(message.localMediaUri) { runCatching { Uri.parse(message.localMediaUri) }.getOrNull() }
                 if (parsed != null) {
-                    val context = LocalContext.current
-                    val localBmp by produceState<Bitmap?>(initialValue = null, key1 = message.localMediaUri) {
-                        value = withContext(Dispatchers.IO) {
-                            runCatching {
-                                context.contentResolver.openInputStream(parsed)?.use { input ->
-                                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                                    BitmapFactory.decodeStream(input, null, opts)
-                                }
-                            }.getOrNull()
-                        }
-                    }
                     SubcomposeAsyncImage(
                         model = parsed,
                         contentDescription = if (isArabic) "صورة مرفقة" else "Attached image",
@@ -118,7 +104,7 @@ internal fun ChatImageBubble(
                         loading = { CircularProgressIndicator(color = palette.neutralAccent, strokeWidth = 2.dp) },
                         modifier = Modifier
                             .matchParentSize()
-                            .clickable { onOpenFullscreen(localBmp) }
+                            .clickable { onOpenFullscreen(null) }
                     )
                 }
             }
@@ -231,6 +217,7 @@ internal fun ChatAudioBubble(
     val playKey = message.clientMessageId.ifBlank { message.id }
     val isThisActive = playbackState.activeKey == playKey
     val isPlaying = isThisActive && playbackState.isPlaying
+    val isPreparing = isThisActive && playbackState.isPreparing
     val totalMs = if (isThisActive && playbackState.durationMs > 0) playbackState.durationMs.toLong() else message.mediaDurationMs
     val progress = if (isThisActive && playbackState.durationMs > 0) {
         (playbackState.positionMs.toFloat() / playbackState.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -277,7 +264,7 @@ internal fun ChatAudioBubble(
                 modifier = Modifier.testTag("chat_audio_play_$playKey")
             ) {
                 when {
-                    isSending || !loaded -> CircularProgressIndicator(
+                    isSending || !loaded || isPreparing -> CircularProgressIndicator(
                         color = palette.mutedPurple,
                         strokeWidth = 2.dp,
                         modifier = Modifier.size(20.dp)
@@ -388,15 +375,24 @@ internal fun ComposerAttachmentPreviewBar(
             } else if (pendingAudioDraft != null) {
                 val key = "draft_${pendingAudioDraft.file.name}"
                 val isPlaying = playbackState.activeKey == key && playbackState.isPlaying
+                val isPreparing = playbackState.activeKey == key && playbackState.isPreparing
                 IconButton(
                     onClick = { onTogglePreviewAudio(key, pendingAudioDraft.file.absolutePath) },
                     modifier = Modifier.testTag("composer_audio_preview_play_btn")
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = if (isArabic) "معاينة التسجيل" else "Preview recording",
-                        tint = palette.mutedPurple
-                    )
+                    if (isPreparing) {
+                        CircularProgressIndicator(
+                            color = palette.mutedPurple,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isArabic) "معاينة التسجيل" else "Preview recording",
+                            tint = palette.mutedPurple
+                        )
+                    }
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(

@@ -71,10 +71,11 @@ import android.graphics.Bitmap
 import com.example.domain.model.BlockRecord
 import com.example.domain.model.ChatMessage
 import com.example.domain.model.ConnectionEdge
+import com.example.domain.model.ConnectionRelationship
 import com.example.domain.model.Conversation
-import com.example.domain.model.FollowEdge
 import com.example.domain.model.Moment
 import com.example.domain.model.UserProfile
+import com.example.domain.model.resolveConnectionRelationship
 import java.io.File
 
 @Composable
@@ -83,20 +84,18 @@ fun ConnectionsScreen(
     currentUserId: String,
     connections: List<ConnectionEdge>,
     blocks: List<BlockRecord>,
-    following: List<FollowEdge> = emptyList(),
     directoryProfiles: List<UserProfile>,
     conversations: List<Conversation>,
     shareableMoments: List<Moment> = emptyList(),
     onAcceptRequest: (String) -> Unit,
     onRemoveConnection: (String) -> Unit,
     onSendRequest: (UserProfile) -> Unit,
-    onFollowUser: (String, String) -> Unit = { _, _ -> },
-    onUnfollowUser: (String) -> Unit = {},
     onBlockUser: (String) -> Unit,
     onUnblockUser: (String) -> Unit,
     onMessageUser: (String, String) -> Unit,
     onCreateGroupConversation: (String, List<Pair<String, String>>) -> Unit = { _, _ -> },
     onOpenConversation: (String) -> Unit,
+    onOpenUserProfile: (String) -> Unit = {},
     selectedConversationId: String? = null,
     selectedConversationMessages: List<ChatMessage> = emptyList(),
     onSelectConversationForSplit: (String?) -> Unit = {},
@@ -129,11 +128,19 @@ fun ConnectionsScreen(
     var showNewGroupDialog by remember { mutableStateOf(false) }
 
     val blockedIds = remember(blocks) { blocks.map { it.blockedId }.toSet() }
-    val followedIds = remember(following) { following.map { it.targetId }.toSet() }
-    val pendingIncoming = connections.filter { it.status == "PENDING" && it.targetId == currentUserId }
-    val accepted = connections.filter { it.status == "ACCEPTED" }
-    val connectedOrPendingIds = connections.flatMap { it.memberUids }.toSet()
-    val suggestions = directoryProfiles.filter { it.userId !in connectedOrPendingIds && it.userId !in blockedIds }
+    val pendingIncoming = remember(connections, currentUserId) {
+        connections.filter { it.status == "PENDING" && it.targetId == currentUserId }
+    }
+    val pendingOutgoing = remember(connections, currentUserId) {
+        connections.filter { it.status == "PENDING" && it.requesterId == currentUserId }
+    }
+    val accepted = remember(connections) {
+        connections.filter { it.status == "ACCEPTED" }
+    }
+    val acceptedIds = remember(accepted) { accepted.flatMap { it.memberUids }.toSet() }
+    val suggestions = remember(directoryProfiles, acceptedIds, blockedIds, currentUserId) {
+        directoryProfiles.filter { it.userId != currentUserId && it.userId !in acceptedIds && it.userId !in blockedIds }
+    }
 
     val filteredConversations = remember(conversations, conversationQuery, currentUserId) {
         val q = conversationQuery.trim().lowercase()
@@ -193,7 +200,7 @@ fun ConnectionsScreen(
                     modifier = Modifier.testTag("connections_tab_people")
                 )
                 EditorialChip(
-                    label = if (isArabic) "الطلبات (${pendingIncoming.size})" else "Requests (${pendingIncoming.size})",
+                    label = if (isArabic) "الطلبات (${pendingIncoming.size + pendingOutgoing.size})" else "Requests (${pendingIncoming.size + pendingOutgoing.size})",
                     selected = selectedTab == 1,
                     accentColor = palette.mutedPurple,
                     onClick = { selectedTab = 1 },
@@ -248,7 +255,7 @@ fun ConnectionsScreen(
                                 EditorialEmptyState(
                                     icon = Icons.Outlined.PeopleOutline,
                                     title = if (isArabic) "روابط ذات معنى" else "Meaningful connections",
-                                    subtitle = if (isArabic) "لا عدّادات متابعين هنا — تواصل مع الأشخاص الذين يشاركونك لحظات حية." else "No follower scoreboards here — connect with people who share living Moments."
+                                    subtitle = if (isArabic) "تواصل مع الأشخاص الذين يشاركونك لحظات حية لبناء روابط موثوقة." else "Build mutual connections with people who share living Moments."
                                 )
                             }
                         } else {
@@ -267,7 +274,11 @@ fun ConnectionsScreen(
                                         shape = RoundedCornerShape(14.dp),
                                         color = palette.surface,
                                         border = BorderStroke(1.dp, palette.border),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { if (otherId.isNotBlank()) onOpenUserProfile(otherId) }
+                                            .testTag("connected_user_card_$otherId")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -300,18 +311,25 @@ fun ConnectionsScreen(
                                     )
                                 }
                                 items(suggestions, key = { it.userId }) { profile ->
+                                    val relState = remember(connections, currentUserId, profile.userId) {
+                                        resolveConnectionRelationship(currentUserId, profile.userId, connections)
+                                    }
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = palette.surface,
                                         border = BorderStroke(1.dp, palette.border),
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { if (profile.userId.isNotBlank()) onOpenUserProfile(profile.userId) }
+                                            .testTag("discover_user_card_${profile.userId}")
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             modifier = Modifier.padding(14.dp)
                                         ) {
-                                            Column(modifier = Modifier.weight(1f)) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                                 Text(profile.displayName, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
                                                 if (profile.pseudonym.isNotBlank()) {
                                                     Text("@${profile.pseudonym}", style = MaterialTheme.typography.labelSmall, color = palette.secondaryText)
@@ -320,30 +338,40 @@ fun ConnectionsScreen(
                                                     Text(profile.bio, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText, maxLines = 2)
                                                 }
                                             }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                val isFollowing = profile.userId in followedIds
-                                                EditorialChip(
-                                                    label = if (isFollowing) {
-                                                        stringResource(R.string.action_following)
-                                                    } else {
-                                                        stringResource(R.string.action_follow)
-                                                    },
-                                                    selected = isFollowing,
-                                                    accentColor = palette.neutralAccent,
-                                                    onClick = {
-                                                        if (isFollowing) onUnfollowUser(profile.userId)
-                                                        else onFollowUser(profile.userId, profile.displayName)
-                                                    },
-                                                    modifier = Modifier.testTag("follow_btn_${profile.userId}")
-                                                )
-                                                IconButton(
-                                                    onClick = { onSendRequest(profile) },
-                                                    modifier = Modifier.testTag("connect_btn_${profile.userId}")
-                                                ) {
-                                                    Icon(Icons.Outlined.PersonAdd, contentDescription = "Request connection", tint = palette.mutedPurple)
+                                            when (relState.relationship) {
+                                                ConnectionRelationship.REQUEST_SENT -> {
+                                                    EditorialChip(
+                                                        label = stringResource(R.string.action_request_sent),
+                                                        selected = true,
+                                                        accentColor = palette.neutralAccent,
+                                                        onClick = {
+                                                            val edgeId = relState.edge?.id.orEmpty()
+                                                            if (edgeId.isNotBlank()) onRemoveConnection(edgeId)
+                                                        },
+                                                        modifier = Modifier.testTag("connect_btn_${profile.userId}")
+                                                    )
+                                                }
+                                                ConnectionRelationship.REQUEST_RECEIVED -> {
+                                                    EditorialChip(
+                                                        label = stringResource(R.string.action_accept_connection),
+                                                        selected = true,
+                                                        accentColor = palette.mutedPurple,
+                                                        onClick = {
+                                                            val edgeId = relState.edge?.id.orEmpty()
+                                                            if (edgeId.isNotBlank()) onAcceptRequest(edgeId)
+                                                        },
+                                                        modifier = Modifier.testTag("connect_btn_${profile.userId}")
+                                                    )
+                                                }
+                                                else -> {
+                                                    EditorialChip(
+                                                        label = stringResource(R.string.action_connect),
+                                                        selected = false,
+                                                        accentColor = palette.mutedPurple,
+                                                        icon = Icons.Outlined.PersonAdd,
+                                                        onClick = { onSendRequest(profile) },
+                                                        modifier = Modifier.testTag("connect_btn_${profile.userId}")
+                                                    )
                                                 }
                                             }
                                         }
@@ -386,40 +414,97 @@ fun ConnectionsScreen(
                     }
 
                     1 -> {
-                        if (pendingIncoming.isEmpty()) {
+                        if (pendingIncoming.isEmpty() && pendingOutgoing.isEmpty()) {
                             item {
                                 EditorialEmptyState(
                                     icon = Icons.Outlined.PeopleOutline,
                                     title = if (isArabic) "لا طلبات معلّقة" else "No pending requests",
-                                    subtitle = if (isArabic) "ستظهر هنا طلبات التواصل الواردة." else "Incoming connection requests will appear here."
+                                    subtitle = if (isArabic) "ستظهر هنا طلبات التواصل الواردة والمرسلة." else "Incoming and sent connection requests will appear here."
                                 )
                             }
                         } else {
-                            items(pendingIncoming, key = { it.id }) { edge ->
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = palette.surface,
-                                    border = BorderStroke(1.dp, palette.border),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                        modifier = Modifier.padding(14.dp)
+                            if (pendingIncoming.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = if (isArabic) "طلبات واردة" else "Incoming",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.neutralAccent
+                                    )
+                                }
+                                items(pendingIncoming, key = { it.id }) { edge ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = palette.surface,
+                                        border = BorderStroke(1.dp, palette.border),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { if (edge.requesterId.isNotBlank()) onOpenUserProfile(edge.requesterId) }
+                                            .testTag("request_incoming_card_${edge.requesterId}")
                                     ) {
-                                        Text(edge.requesterName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
-                                        if (edge.note.isNotBlank()) {
-                                            Text(edge.note, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier.padding(14.dp)
+                                        ) {
+                                            Text(edge.requesterName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
+                                            if (edge.note.isNotBlank()) {
+                                                Text(edge.note, style = MaterialTheme.typography.bodySmall, color = palette.secondaryText)
+                                            }
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                EditorialChip(
+                                                    label = if (isArabic) "قبول" else "Accept",
+                                                    selected = true,
+                                                    accentColor = palette.mutedPurple,
+                                                    onClick = { onAcceptRequest(edge.id) },
+                                                    modifier = Modifier.testTag("request_accept_${edge.requesterId}")
+                                                )
+                                                EditorialChip(
+                                                    label = if (isArabic) "تجاهل" else "Decline",
+                                                    onClick = { onRemoveConnection(edge.id) },
+                                                    modifier = Modifier.testTag("request_decline_${edge.requesterId}")
+                                                )
+                                            }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    }
+                                }
+                            }
+                            if (pendingOutgoing.isNotEmpty()) {
+                                item {
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(
+                                        text = if (isArabic) "طلبات مرسلة" else "Sent",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = palette.neutralAccent
+                                    )
+                                }
+                                items(pendingOutgoing, key = { it.id }) { edge ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = palette.surface,
+                                        border = BorderStroke(1.dp, palette.border),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .clickable { if (edge.targetId.isNotBlank()) onOpenUserProfile(edge.targetId) }
+                                            .testTag("request_outgoing_card_${edge.targetId}")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            modifier = Modifier.padding(14.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                                Text(edge.targetName.ifBlank { "Member" }, style = MaterialTheme.typography.titleMedium, color = palette.primaryText)
+                                                Text(
+                                                    text = stringResource(R.string.action_request_sent),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = palette.neutralAccent
+                                                )
+                                            }
                                             EditorialChip(
-                                                label = if (isArabic) "قبول" else "Accept",
-                                                selected = true,
-                                                accentColor = palette.mutedPurple,
-                                                onClick = { onAcceptRequest(edge.id) }
-                                            )
-                                            EditorialChip(
-                                                label = if (isArabic) "تجاهل" else "Decline",
-                                                onClick = { onRemoveConnection(edge.id) }
+                                                label = stringResource(R.string.action_cancel),
+                                                onClick = { onRemoveConnection(edge.id) },
+                                                modifier = Modifier.testTag("request_cancel_${edge.targetId}")
                                             )
                                         }
                                     }
@@ -585,6 +670,7 @@ fun ConnectionsScreen(
                         onRetryMessage = { failed -> onRetrySplitMessage(activeConv, failed) },
                         onShareMoment = { m, note -> onShareMomentInSplit(activeConv, m, note) },
                         onOpenMoment = onOpenMoment,
+                        onOpenUserProfile = onOpenUserProfile,
                         onMarkRead = { msgs -> onMarkSplitRead(activeConv.id, msgs) },
                         onLoadPeerVerification = onLoadPeerVerification,
                         onMarkPeerVerified = onMarkPeerVerified,
