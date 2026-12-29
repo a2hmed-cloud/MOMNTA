@@ -87,21 +87,14 @@ fun MomentaBrandMark(
     modifier: Modifier = Modifier
 ) {
     val palette = MomentaColors.current
-    val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.ic_momenta_symbol)
-    } else null
-    SubcomposeAsyncImage(
-        model = R.drawable.ic_momenta_symbol,
-        contentDescription = "MOMENTA interconnected circular symbol",
+    Image(
+        painter = painterResource(R.drawable.ic_momenta_brand_mark),
+        contentDescription = "MOMENTA brand mark",
         contentScale = ContentScale.Crop,
-        error = {
-            if (previewPainter != null) {
-                Image(painter = previewPainter, contentDescription = null, contentScale = ContentScale.Crop)
-            }
-        },
         modifier = modifier
             .size(size)
             .clip(CircleShape)
+            .background(Color.Black)
             .border(1.dp, palette.border, CircleShape)
     )
 }
