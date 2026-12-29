@@ -21,8 +21,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +69,7 @@ fun PulseScreen(
     pulseState: UiState<List<RankedMoment>>,
     savedMoments: List<SavedMoment>,
     unreadNotificationCount: Int,
+    unreadMessagesCount: Int = 0,
     hasMore: Boolean = false,
     onLoadMore: () -> Unit = {},
     onSelectChannel: (PulseChannel) -> Unit,
@@ -75,6 +79,7 @@ fun PulseScreen(
     onSave: (Moment) -> Unit,
     onCreateMoment: () -> Unit,
     onOpenNotifications: () -> Unit,
+    onOpenChats: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
@@ -119,27 +124,57 @@ fun PulseScreen(
                         )
                     }
                 }
-                Box {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
-                        onClick = onOpenNotifications,
-                        modifier = Modifier.testTag("notifications_button")
+                        onClick = onOpenChats,
+                        modifier = Modifier.testTag("pulse_chats_btn")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Notifications,
-                            contentDescription = if (isArabic) "الإشعارات" else "Notifications",
-                            tint = palette.primaryText,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        if (unreadMessagesCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(containerColor = palette.mutedPurple) {
+                                        Text(unreadMessagesCount.coerceAtMost(99).toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = if (isArabic) "المحادثات" else "Chats",
+                                    tint = palette.primaryText,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = if (isArabic) "المحادثات" else "Chats",
+                                tint = palette.primaryText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
-                    if (unreadNotificationCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .align(Alignment.TopEnd)
-                                .padding(top = 10.dp, end = 10.dp)
-                                .clip(CircleShape)
-                                .background(palette.mutedPurple)
-                        )
+                    Box {
+                        IconButton(
+                            onClick = onOpenNotifications,
+                            modifier = Modifier.testTag("notifications_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Notifications,
+                                contentDescription = if (isArabic) "الإشعارات" else "Notifications",
+                                tint = palette.primaryText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        if (unreadNotificationCount > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .align(Alignment.TopEnd)
+                                    .padding(top = 10.dp, end = 10.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.mutedPurple)
+                            )
+                        }
                     }
                 }
             }

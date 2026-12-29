@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Person
@@ -81,6 +83,7 @@ import com.example.core.firebase.FcmTokenManager
 import com.example.data.repository.MomentaContainer
 import com.example.domain.model.Moment
 import com.example.domain.model.resolveConnectionRelationship
+import com.example.ui.screens.ChatsScreen
 import com.example.ui.screens.ConnectionsScreen
 import com.example.ui.screens.ConversationScreen
 import com.example.ui.screens.CreateMomentScreen
@@ -111,6 +114,7 @@ object NavRoutes {
     const val EXPLORE = "explore"
     const val CREATE = "create"
     const val CONNECTIONS = "connections"
+    const val CHATS = "chats"
     const val PROFILE = "profile"
     const val USER_PROFILE = "user/{userId}"
     const val MOMENT_DETAIL = "moment/{momentId}"
@@ -143,6 +147,15 @@ private val TOP_DESTINATIONS = listOf(
     TopDestination(NavRoutes.EXPLORE, "Explore", "استكشف", Icons.Rounded.Explore, Icons.Outlined.Explore),
     TopDestination(NavRoutes.CREATE, "Create", "إنشاء", Icons.Rounded.AddCircle, Icons.Outlined.AddCircleOutline),
     TopDestination(NavRoutes.CONNECTIONS, "Links", "الروابط", Icons.Rounded.People, Icons.Outlined.PeopleOutline),
+    TopDestination(NavRoutes.PROFILE, "Profile", "الملف", Icons.Rounded.Person, Icons.Outlined.PersonOutline)
+)
+
+private val RAIL_DESTINATIONS = listOf(
+    TopDestination(NavRoutes.PULSE, "Pulse", "النبض", Icons.Rounded.AutoAwesome, Icons.Outlined.AutoAwesome),
+    TopDestination(NavRoutes.EXPLORE, "Explore", "استكشف", Icons.Rounded.Explore, Icons.Outlined.Explore),
+    TopDestination(NavRoutes.CREATE, "Create", "إنشاء", Icons.Rounded.AddCircle, Icons.Outlined.AddCircleOutline),
+    TopDestination(NavRoutes.CONNECTIONS, "Links", "الروابط", Icons.Rounded.People, Icons.Outlined.PeopleOutline),
+    TopDestination(NavRoutes.CHATS, "Chats", "المحادثات", Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline),
     TopDestination(NavRoutes.PROFILE, "Profile", "الملف", Icons.Rounded.Person, Icons.Outlined.PersonOutline)
 )
 
@@ -218,6 +231,9 @@ fun MomentaAppShell(
     }
     val unreadMessagesTotal = remember(conversations, currentUserId) {
         conversations.sumOf { it.unreadCountFor(currentUserId) }
+    }
+    val pendingConnectionRequestsCount = remember(connections, currentUserId) {
+        connections.count { it.status == "PENDING" && it.targetId == currentUserId }
     }
     val sessionStartedAtMs = remember(currentUserId) { System.currentTimeMillis() }
     val seenBannerNotifIds = remember(currentUserId) { mutableSetOf<String>() }
@@ -359,12 +375,12 @@ fun MomentaAppShell(
         }
     }
 
-    val showChrome = currentRoute in TOP_DESTINATIONS.map { it.route }
-
     Box(modifier = Modifier.fillMaxSize()) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val windowClass = MomentaWindowClass.fromWidth(maxWidth)
         val useRail = windowClass != MomentaWindowClass.COMPACT
+        val showChrome = currentRoute in TOP_DESTINATIONS.map { it.route } ||
+            (useRail && currentRoute == NavRoutes.CHATS)
 
         CompositionLocalProvider(
             LocalFirestoreMediaLoader provides container.mediaStorageRepository,
@@ -396,8 +412,8 @@ fun MomentaAppShell(
                                             }
                                         },
                                         icon = {
-                                            if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
-                                                BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                            if (dest.route == NavRoutes.CONNECTIONS && pendingConnectionRequestsCount > 0) {
+                                                BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(pendingConnectionRequestsCount.coerceAtMost(99).toString()) } }) {
                                                     Icon(
                                                         imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                         contentDescription = if (isArabic) dest.labelAr else dest.labelEn
@@ -437,8 +453,13 @@ fun MomentaAppShell(
                             containerColor = palette.surface,
                             contentColor = palette.primaryText
                         ) {
-                            TOP_DESTINATIONS.forEach { dest ->
+                            RAIL_DESTINATIONS.forEach { dest ->
                                 val selected = currentRoute == dest.route
+                                val badgeCount = when (dest.route) {
+                                    NavRoutes.CHATS -> unreadMessagesTotal.toInt()
+                                    NavRoutes.CONNECTIONS -> pendingConnectionRequestsCount
+                                    else -> 0
+                                }
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = {
@@ -450,8 +471,8 @@ fun MomentaAppShell(
                                         }
                                     },
                                     icon = {
-                                        if (dest.route == NavRoutes.CONNECTIONS && unreadMessagesTotal > 0) {
-                                            BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(unreadMessagesTotal.coerceAtMost(99).toString()) } }) {
+                                        if (badgeCount > 0) {
+                                            BadgedBox(badge = { Badge(containerColor = palette.mutedPurple) { Text(badgeCount.coerceAtMost(99).toString()) } }) {
                                                 Icon(
                                                     imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                                                     contentDescription = if (isArabic) dest.labelAr else dest.labelEn
@@ -498,6 +519,7 @@ fun MomentaAppShell(
                                     pulseState = pulseState,
                                     savedMoments = savedMoments,
                                     unreadNotificationCount = visibleNotifications.count { !it.read },
+                                    unreadMessagesCount = unreadMessagesTotal.toInt(),
                                     onSelectChannel = vm::selectChannel,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
                                     onResonate = vm::toggleResonate,
@@ -511,6 +533,9 @@ fun MomentaAppShell(
                                         navController.navigate(NavRoutes.CREATE)
                                     },
                                     onOpenNotifications = { navController.navigate(NavRoutes.NOTIFICATIONS) },
+                                    onOpenChats = {
+                                        navController.navigate(NavRoutes.CHATS) { launchSingleTop = true }
+                                    },
                                     onOpenUserProfile = openUserProfile,
                                     hasMore = rawPublicCount >= publicPageSize.toInt(),
                                     onLoadMore = vm::loadMorePublicMoments
@@ -525,6 +550,7 @@ fun MomentaAppShell(
                                     typeFilter = exploreTypeFilter,
                                     momentsState = exploreMomentsState,
                                     savedMoments = savedMoments,
+                                    unreadMessagesCount = unreadMessagesTotal.toInt(),
                                     onQueryChange = vm::setExploreQuery,
                                     onTypeFilterChange = vm::setExploreTypeFilter,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
@@ -534,6 +560,9 @@ fun MomentaAppShell(
                                         navController.navigate(NavRoutes.CREATE)
                                     },
                                     onSave = vm::toggleSave,
+                                    onOpenChats = {
+                                        navController.navigate(NavRoutes.CHATS) { launchSingleTop = true }
+                                    },
                                     onOpenUserProfile = openUserProfile,
                                     hasMore = rawPublicCount >= publicPageSize.toInt(),
                                     onLoadMore = vm::loadMorePublicMoments
@@ -569,6 +598,40 @@ fun MomentaAppShell(
                             }
 
                             composable(NavRoutes.CONNECTIONS) {
+                                ConnectionsScreen(
+                                    isArabic = isArabic,
+                                    currentUserId = currentUserId,
+                                    connections = connections,
+                                    blocks = blocks,
+                                    directoryProfiles = directoryProfiles,
+                                    unreadMessagesCount = unreadMessagesTotal.toInt(),
+                                    onOpenChats = {
+                                        navController.navigate(NavRoutes.CHATS) { launchSingleTop = true }
+                                    },
+                                    onAcceptRequest = vm::acceptConnection,
+                                    onRemoveConnection = vm::removeConnection,
+                                    onSendRequest = { vm.sendConnectionRequest(it) },
+                                    onBlockUser = vm::blockUser,
+                                    onUnblockUser = vm::unblockUser,
+                                    onMessageUser = { otherId, otherName ->
+                                        vm.startConversation(otherId, otherName) { convId ->
+                                            if (windowClass == MomentaWindowClass.EXPANDED) {
+                                                splitConversationId = convId
+                                                navController.navigate(NavRoutes.CHATS) { launchSingleTop = true }
+                                            } else {
+                                                navController.navigate(NavRoutes.conversation(convId))
+                                            }
+                                        }
+                                    },
+                                    onOpenUserProfile = openUserProfile,
+                                    hasMoreDirectory = directoryProfiles.size >= directoryPageSize.toInt(),
+                                    onLoadMoreDirectory = vm::loadMoreDirectoryProfiles,
+                                    initialTab = requestedConnectionsTab,
+                                    onInitialTabConsumed = { requestedConnectionsTab = null }
+                                )
+                            }
+
+                            composable(NavRoutes.CHATS) {
                                 val splitMsgs by remember(splitConversationId) {
                                     if (splitConversationId.isNullOrBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
                                     else vm.observeMessages(splitConversationId!!)
@@ -586,19 +649,15 @@ fun MomentaAppShell(
                                     splitMsgs + pending
                                 }
 
-                                ConnectionsScreen(
+                                ChatsScreen(
                                     isArabic = isArabic,
                                     currentUserId = currentUserId,
                                     connections = connections,
                                     blocks = blocks,
-                                    directoryProfiles = directoryProfiles,
                                     conversations = conversations,
                                     shareableMoments = shareableMoments,
-                                    onAcceptRequest = vm::acceptConnection,
-                                    onRemoveConnection = vm::removeConnection,
-                                    onSendRequest = { vm.sendConnectionRequest(it) },
-                                    onBlockUser = vm::blockUser,
-                                    onUnblockUser = vm::unblockUser,
+                                    showBackButton = !useRail,
+                                    onBack = { navController.popBackStack() },
                                     onMessageUser = { otherId, otherName ->
                                         vm.startConversation(otherId, otherName) { convId ->
                                             if (windowClass == MomentaWindowClass.EXPANDED) {
@@ -619,6 +678,8 @@ fun MomentaAppShell(
                                     },
                                     onOpenConversation = { convId -> navController.navigate(NavRoutes.conversation(convId)) },
                                     onOpenUserProfile = openUserProfile,
+                                    onBlockUser = vm::blockUser,
+                                    onUnblockUser = vm::unblockUser,
                                     selectedConversationId = splitConversationId,
                                     selectedConversationMessages = mergedSplitMsgs,
                                     onSelectConversationForSplit = { splitConversationId = it },
@@ -635,8 +696,6 @@ fun MomentaAppShell(
                                     onMarkPeerVerified = vm::markPeerVerified,
                                     onOpenMoment = { id -> navController.navigate(NavRoutes.momentDetail(id)) },
                                     onReportUser = { uid, reason -> vm.reportContent("USER", uid, reason) },
-                                    hasMoreDirectory = directoryProfiles.size >= directoryPageSize.toInt(),
-                                    onLoadMoreDirectory = vm::loadMoreDirectoryProfiles,
                                     splitHasMoreMessages = splitMsgs.size >= splitPageSize.toInt(),
                                     onLoadMoreSplitMessages = {
                                         splitConversationId?.let { vm.loadMoreMessages(it) }
@@ -663,9 +722,7 @@ fun MomentaAppShell(
                                     onRenameChatCategory = vm::renameChatCategory,
                                     onDeleteChatCategory = vm::deleteChatCategory,
                                     onAssignConversationCategory = vm::assignConversationCategory,
-                                    onSaveCustomNickname = vm::setCustomNickname,
-                                    initialTab = requestedConnectionsTab,
-                                    onInitialTabConsumed = { requestedConnectionsTab = null }
+                                    onSaveCustomNickname = vm::setCustomNickname
                                 )
                             }
 
@@ -979,7 +1036,14 @@ fun MomentaAppShell(
                                     onOpenNotification = { n ->
                                         vm.markNotificationRead(n.id)
                                         when {
-                                            n.kind == "CONNECTION_REQUEST" -> navController.navigate(NavRoutes.CONNECTIONS)
+                                            n.kind == "CONNECTION_REQUEST" -> {
+                                                requestedConnectionsTab = 1
+                                                navController.navigate(NavRoutes.CONNECTIONS) {
+                                                    popUpTo(NavRoutes.PULSE) { saveState = true }
+                                                    launchSingleTop = true
+                                                    restoreState = true
+                                                }
+                                            }
                                             n.kind == "MESSAGE" && n.targetId.isNotBlank() -> navController.navigate(NavRoutes.conversation(n.targetId))
                                             n.targetId.isNotBlank() -> navController.navigate(NavRoutes.momentDetail(n.targetId))
                                         }

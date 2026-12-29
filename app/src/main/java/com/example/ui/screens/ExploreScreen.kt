@@ -5,11 +5,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -21,8 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,6 +70,7 @@ fun ExploreScreen(
     typeFilter: MomentType?,
     momentsState: UiState<List<Moment>>,
     savedMoments: List<SavedMoment>,
+    unreadMessagesCount: Int = 0,
     hasMore: Boolean = false,
     onLoadMore: () -> Unit = {},
     onQueryChange: (String) -> Unit,
@@ -73,6 +79,7 @@ fun ExploreScreen(
     onResonate: (Moment) -> Unit,
     onRemix: (Moment) -> Unit,
     onSave: (Moment) -> Unit,
+    onOpenChats: () -> Unit = {},
     onOpenUserProfile: (String) -> Unit = {}
 ) {
     val palette = MomentaColors.current
@@ -92,13 +99,47 @@ fun ExploreScreen(
                 .fillMaxSize()
                 .widthIn(max = if (windowClass == MomentaWindowClass.EXPANDED) 1280.dp else if (isTablet) 920.dp else 640.dp)
         ) {
-            Column(modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
-                Text(
-                    text = stringResource(R.string.nav_explore),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = palette.primaryText
-                )
-                Spacer(Modifier.height(14.dp))
+            Column(modifier = Modifier.padding(start = 20.dp, end = 12.dp, top = 16.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = stringResource(R.string.nav_explore),
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = palette.primaryText
+                    )
+                    IconButton(
+                        onClick = onOpenChats,
+                        modifier = Modifier.testTag("explore_chats_btn")
+                    ) {
+                        if (unreadMessagesCount > 0) {
+                            BadgedBox(
+                                badge = {
+                                    Badge(containerColor = palette.mutedPurple) {
+                                        Text(unreadMessagesCount.coerceAtMost(99).toString())
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = if (isArabic) "المحادثات" else "Chats",
+                                    tint = palette.primaryText,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Outlined.ChatBubbleOutline,
+                                contentDescription = if (isArabic) "المحادثات" else "Chats",
+                                tint = palette.primaryText,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = query,
                     onValueChange = onQueryChange,

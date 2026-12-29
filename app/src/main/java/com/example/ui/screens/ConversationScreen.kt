@@ -20,9 +20,11 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,7 +73,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -84,6 +85,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -117,6 +119,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import java.io.File
 import java.io.FileOutputStream
 
@@ -182,8 +185,8 @@ fun ConversationScreen(
     var verificationInfo by remember { mutableStateOf<PeerVerificationInfo?>(null) }
     var activeReactionMsgId by remember(conversation?.id) { mutableStateOf<String?>(null) }
     var hasInitialScrollDone by remember(conversation?.id) { mutableStateOf(false) }
-    var lastSeenMessageCount by remember(conversation?.id) { mutableIntStateOf(0) }
-    var lastLatestMsgId by remember(conversation?.id) { mutableStateOf("") }
+    var lastSeenLatestMsgKey by remember(conversation?.id) { mutableStateOf("") }
+    var lastLatestMsgKey by remember(conversation?.id) { mutableStateOf("") }
     var forceScrollToLatest by remember { mutableStateOf(false) }
     val reactionEmojis = remember { listOf("❤️", "👍", "😂", "😮", "🙏") }
     val messagesById = remember(messages) {
@@ -394,14 +397,19 @@ fun ConversationScreen(
     val hasKeyChangedWarning = remember(messages) {
         messages.any { it.keyChangedWarning }
     }
+    val latestMsgKey = remember(messages) {
+        messages.lastOrNull()?.let { it.clientMessageId.ifBlank { it.id } }.orEmpty()
+    }
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val isNearBottom by remember {
         derivedStateOf {
             val info = listState.layoutInfo
+            val total = info.totalItemsCount
             val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            info.totalItemsCount == 0 || lastVisible >= (info.totalItemsCount - 2)
+            total == 0 || !listState.canScrollForward || lastVisible >= (total - 4).coerceAtLeast(0)
         }
     }
-    val hasNewWhileScrolledUp = !isNearBottom && messages.size > lastSeenMessageCount
+    val hasNewWhileScrolledUp = !isNearBottom && latestMsgKey.isNotEmpty() && latestMsgKey != lastSeenLatestMsgKey
 
     LaunchedEffect(otherPeerId, isEncryptedChat) {
         if (!otherPeerId.isNullOrBlank()) {
@@ -410,7 +418,7 @@ fun ConversationScreen(
     }
 
     // Mark incoming messages read and reset per-chat unread counter when conversation opens or receives new messages
-    LaunchedEffect(conversation?.id, messages.size) {
+    LaunchedEffect(conversation?.id, latestMsgKey, messages.size) {
         if (conversation != null && messages.isNotEmpty()) {
             onMarkRead(messages)
         }
@@ -421,31 +429,41 @@ fun ConversationScreen(
         }
     }
 
-    // Smart auto-scroll: preserve scroll position when loading older messages or reading above
-    val listHeaderOffset = if (hasMoreMessages) 1 else 0
-    val latestListIndex = (listHeaderOffset + messages.lastIndex).coerceAtLeast(0)
-    LaunchedEffect(conversation?.id, messages.size, forceScrollToLatest) {
+    // Smart auto-scroll: triggers on latestMsgKey change too (since paginated query keeps size capped at limit)
+    val latestListIndex = ((if (hasMoreMessages) 1 else 0) + messages.lastIndex).coerceAtLeast(0)
+    LaunchedEffect(conversation?.id, latestMsgKey, messages.size, forceScrollToLatest) {
         if (messages.isEmpty()) return@LaunchedEffect
-        val currentLatestId = messages.last().let { it.clientMessageId.ifBlank { it.id } }
         val latestIsMine = messages.last().senderId == currentUserId
+        val isNewMessage = latestMsgKey.isNotEmpty() && latestMsgKey != lastLatestMsgKey
         val shouldScroll = !hasInitialScrollDone ||
             forceScrollToLatest ||
-            ((isNearBottom || latestIsMine) && currentLatestId != lastLatestMsgId)
-        lastLatestMsgId = currentLatestId
+            (isNewMessage && (isNearBottom || latestIsMine))
+        lastLatestMsgKey = latestMsgKey
         if (shouldScroll) {
+            // Yield a frame so LazyColumn composes and measures the newest bubble before scrolling
+            yield()
             if (!hasInitialScrollDone) {
-                listState.scrollToItem(latestListIndex)
+                listState.scrollToItem(latestListIndex, scrollOffset = 100_000)
                 hasInitialScrollDone = true
             } else {
-                listState.animateScrollToItem(latestListIndex)
+                listState.animateScrollToItem(latestListIndex, scrollOffset = 100_000)
+                if (listState.canScrollForward) {
+                    listState.scrollToItem(latestListIndex, scrollOffset = 100_000)
+                }
             }
-            lastSeenMessageCount = messages.size
+            lastSeenLatestMsgKey = latestMsgKey
             forceScrollToLatest = false
         }
     }
-    LaunchedEffect(isNearBottom, messages.size) {
-        if (isNearBottom) {
-            lastSeenMessageCount = messages.size
+    LaunchedEffect(imeVisible) {
+        if (imeVisible && messages.isNotEmpty() && isNearBottom) {
+            delay(80L)
+            listState.animateScrollToItem(latestListIndex, scrollOffset = 100_000)
+        }
+    }
+    LaunchedEffect(isNearBottom, latestMsgKey) {
+        if (isNearBottom && latestMsgKey.isNotEmpty()) {
+            lastSeenLatestMsgKey = latestMsgKey
         }
     }
 
@@ -1084,7 +1102,12 @@ fun ConversationScreen(
                                     onClick = {
                                         scope.launch {
                                             forceScrollToLatest = true
-                                            listState.animateScrollToItem(latestListIndex)
+                                            listState.animateScrollToItem(latestListIndex, scrollOffset = 100_000)
+                                            if (listState.canScrollForward) {
+                                                listState.scrollToItem(latestListIndex, scrollOffset = 100_000)
+                                            }
+                                            lastSeenLatestMsgKey = latestMsgKey
+                                            forceScrollToLatest = false
                                         }
                                     },
                                     modifier = Modifier

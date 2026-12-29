@@ -311,23 +311,25 @@ class ChatPerfProfileAndConnectionsTest {
                         connections = listOf(acceptedEdge, outgoingEdge),
                         blocks = emptyList(),
                         directoryProfiles = listOf(discoverUser),
-                        conversations = emptyList(),
+                        unreadMessagesCount = 2,
+                        onOpenChats = {},
                         onAcceptRequest = {},
                         onRemoveConnection = {},
                         onSendRequest = {},
                         onBlockUser = {},
                         onUnblockUser = {},
                         onMessageUser = { _, _ -> },
-                        onOpenConversation = {},
                         onOpenUserProfile = { openedProfiles.add(it) }
                     )
                 }
             }
         }
         composeTestRule.waitForIdle()
-        // Zero Follow buttons anywhere
+        // Zero Follow buttons anywhere and Messages tab is separated into its own screen
         composeTestRule.onNodeWithTag("follow_btn_u4").assertDoesNotExist()
         composeTestRule.onNodeWithText("Follow").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("connections_tab_messages").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("connections_chats_btn").assertIsDisplayed()
 
         // Tap connected card and discover card
         composeTestRule.onNodeWithTag("connected_user_card_u2").performClick()
